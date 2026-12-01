@@ -470,7 +470,6 @@ const PAGES = {
       L = D.att
         .filter((x) => x.nip === n)
         .sort((a, b) => b.tgl.localeCompare(a.tgl)),
-      K = D.kor.filter((k) => k.nip === n),
       th = [
         "Tanggal",
         "Masuk",
@@ -478,23 +477,14 @@ const PAGES = {
         "Status",
         "Foto masuk",
         "Lokasi masuk",
-        "",
       ];
-    return `<div class="hd"><h1>Presensi</h1><p>Riwayat kehadiran dan pengajuan koreksi.</p></div><div class="card"><h3>Riwayat presensi</h3>${tbl(
+    return `<div class="hd"><h1>Presensi</h1><p>Riwayat kehadiran.</p></div><div class="card"><h3>Riwayat presensi</h3>${tbl(
       th,
       L.map(
         (x) =>
-          `<tr><td>${x.tgl}</td><td>${x.in || "-"}</td><td>${x.out || "-"}</td><td>${bd(x.st)}</td><td>${x.inFoto ? `<img class="th" src="${x.inFoto}" alt="Selfie">` : "-"}</td><td>${x.inLat ? x.inLat.toFixed(4) + ", " + x.inLng.toFixed(4) : "-"}</td><td><button class="btn ghost sm" onclick="koreksi('${x.tgl}')">Ajukan koreksi</button></td></tr>`,
+          `<tr><td>${x.tgl}</td><td>${x.in || "-"}</td><td>${x.out || "-"}</td><td>${bd(x.st)}</td><td>${x.inFoto ? `<img class="th" src="${x.inFoto}" alt="Selfie">` : "-"}</td><td>${x.inLat ? x.inLat.toFixed(4) + ", " + x.inLng.toFixed(4) : "-"}</td></tr>`,
       ),
       "Belum ada presensi.",
-    )}</div>
-<div class="card"><h3>Pengajuan koreksi</h3>${tbl(
-      ["Tiket", "Tanggal", "Jam", "Alasan", "Status"],
-      K.map(
-        (k) =>
-          `<tr><td>${k.tiket}</td><td>${k.tgl}</td><td>${k.jenis} ${k.jam}</td><td>${k.alasan}</td><td>${bd(k.st)}</td></tr>`,
-      ),
-      "Belum ada pengajuan koreksi.",
     )}</div>`;
   },
 
@@ -523,24 +513,13 @@ const PAGES = {
     if (r !== "Manajer") {
       return `<div class="hd"><h1>Akses Ditolak</h1><p>Fitur persetujuan hanya dapat diakses oleh Manajer.</p></div>`;
     }
-    const K = (D.kor || []).filter(
-        (k) => dv(k.nip) === d && k.nip !== S.user.nip && k.st === "menunggu",
-      ),
-      L = D.leave.filter(
-        (l) =>
-          dv(l.nip) === d &&
-          l.nip !== S.user.nip &&
-          (l.st === "menunggu" || l.st === "menunggu pembatalan"),
-      );
-    return `<div class="hd"><h1>Persetujuan</h1><p>Persetujuan koreksi presensi serta pengajuan cuti dan izin tim ${d}.</p></div>
-<div class="card"><h3>Persetujuan Koreksi Presensi Tim</h3>${tbl(
-      ["Karyawan", "Tiket", "Tanggal", "Koreksi", "Alasan", "Status", ""],
-      K.map(
-        (k) =>
-          `<tr><td>${nm(k.nip)}</td><td>${k.tiket}</td><td>${k.tgl}</td><td>${k.jenis === "masuk" ? "Masuk" : "Keluar"}: ${k.jam}</td><td>${k.alasan}</td><td>${bd(k.st)}</td><td><button class="btn sm" onclick="putusKor(${k.id},1)">Setujui</button> <button class="btn ghost sm" onclick="putusKor(${k.id},0)">Tolak</button></td></tr>`,
-      ),
-      "Tidak ada pengajuan koreksi presensi yang perlu diproses.",
-    )}</div>
+    const L = D.leave.filter(
+      (l) =>
+        dv(l.nip) === d &&
+        l.nip !== S.user.nip &&
+        (l.st === "menunggu" || l.st === "menunggu pembatalan"),
+    );
+    return `<div class="hd"><h1>Persetujuan</h1><p>Persetujuan pengajuan cuti dan izin tim ${d}.</p></div>
 <div class="card"><h3>Pengajuan Cuti dan Izin Tim</h3>${tbl(
       ["Karyawan", "Jenis", "Tanggal", "Alasan", "Status", ""],
       L.map(
@@ -1650,16 +1629,12 @@ function badge(k) {
   const r = S.user.role,
     d = dv(S.user.nip);
   if (r !== "Manajer") return "";
-  const nLeave = D.leave.filter(
-      (l) =>
-        dv(l.nip) === d &&
-        l.nip !== S.user.nip &&
-        (l.st === "menunggu" || l.st === "menunggu pembatalan"),
-    ).length,
-    nKor = (D.kor || []).filter(
-      (k) => dv(k.nip) === d && k.nip !== S.user.nip && k.st === "menunggu",
-    ).length;
-  const n = nLeave + nKor;
+  const n = D.leave.filter(
+    (l) =>
+      dv(l.nip) === d &&
+      l.nip !== S.user.nip &&
+      (l.st === "menunggu" || l.st === "menunggu pembatalan"),
+  ).length;
   return n ? `<i class="nb">${n}</i>` : "";
 }
 
@@ -1726,9 +1701,6 @@ PAGES.home = function () {
               dv(l.nip) === dDiv &&
               l.nip !== n &&
               (l.st === "menunggu" || l.st === "menunggu pembatalan"),
-          ).length +
-          (D.kor || []).filter(
-            (k) => dv(k.nip) === dDiv && k.nip !== n && k.st === "menunggu",
           ).length
         : 0;
   const teamEmp = D.emp.filter(
@@ -1790,9 +1762,9 @@ PAGES.home = function () {
             [
               "cuti",
               "Total pengajuan",
-              D.leave.length + (D.kor || []).length,
+              D.leave.length,
               "",
-              "cuti & koreksi tercatat",
+              "pengajuan cuti & izin",
             ],
             [
               "wallet",
@@ -1846,18 +1818,13 @@ PAGES.home = function () {
       };
     }),
     mx = Math.max(...bars.map((b) => b.v), 1);
-  const act = [
-    ...D.leave
-      .filter((l) => r !== "Karyawan" || l.nip === n)
-      .map((l) => ({
-        t: `${nm(l.nip)} · ${l.jenis} ${l.mulai}`,
-        s: l.st,
-      })),
-    ...D.kor.map((k) => ({
-      t: `Koreksi presensi ${k.tgl}`,
-      s: k.st,
-    })),
-  ].slice(0, 5);
+  const act = D.leave
+    .filter((l) => r !== "Karyawan" || l.nip === n)
+    .map((l) => ({
+      t: `${nm(l.nip)} · ${l.jenis} ${l.mulai}`,
+      s: l.st,
+    }))
+    .slice(0, 5);
 
   let heroContent = "";
   if (r === "Karyawan") {
@@ -1880,7 +1847,7 @@ PAGES.home = function () {
  <div class="qa">${Q.map((x) => `<button onclick="go('${x[0]}')"><b>${ic(x[2])}</b>${x[1]}${badge(x[0])}</button>`).join("")}</div>
  <div class="tiles">${T.map((x) => `<div class="tile"><div class="ti">${ic(x[0])}</div><div><small>${x[1]}</small><b>${typeof x[2] === "number" ? `<span data-n="${x[2]}">${x[2]}</span>${x[3]}` : x[2]}</b><small>${x[4]}</small></div></div>`).join("")}</div>
  <div class="cols"><div><div class="card"><h3>${chartTitle}</h3><div class="bars">${bars.map((b) => `<div class="bar ${b.t ? "t" : ""}"><b style="font-weight:500;color:var(--tx)">${r === "Karyawan" ? b.v.toFixed(1) + "j" : b.v}</b><i style="height:${Math.max((b.v / mx) * 78, 3)}%"></i>${b.l}</div>`).join("")}</div></div></div>
- <div><div class="card"><h3>Aktivitas terbaru</h3><ul class="ls">${act.map((x) => `<li><span class="dot"></span><div style="flex:1">${x.t}</div>${bd(x.s)}</li>`).join("") || '<li class="mu">Belum ada aktivitas.</li>'}</ul></div><div class="card"><h3>Pengumuman</h3><ul class="ls"><li><span class="dot"></span><div><b>Pembayaran gaji</b><br><small>Gaji periode berjalan dibayarkan setiap tanggal 25.</small></div></li><li><span class="dot"></span><div><b>${r === "Karyawan" ? "Presensi baru" : "Sistem presensi"}</b><br><small>${r === "Karyawan" ? "Check-in memakai lokasi dan foto selfie. Pastikan izin diaktifkan." : r === "Manajer" ? "Persetujuan cuti dan koreksi absensi tim dapat diproses pada menu Persetujuan." : "Kelola data karyawan dan proses closing penggajian pada menu Kelola."}</small></div></li></ul></div></div></div>`;
+ <div><div class="card"><h3>Aktivitas terbaru</h3><ul class="ls">${act.map((x) => `<li><span class="dot"></span><div style="flex:1">${x.t}</div>${bd(x.s)}</li>`).join("") || '<li class="mu">Belum ada aktivitas.</li>'}</ul></div><div class="card"><h3>Pengumuman</h3><ul class="ls"><li><span class="dot"></span><div><b>Pembayaran gaji</b><br><small>Gaji periode berjalan dibayarkan setiap tanggal 25.</small></div></li><li><span class="dot"></span><div><b>${r === "Karyawan" ? "Presensi baru" : "Sistem presensi"}</b><br><small>${r === "Karyawan" ? "Check-in memakai lokasi dan foto selfie. Pastikan izin diaktifkan." : r === "Manajer" ? "Persetujuan cuti dan izin tim dapat diproses pada menu Persetujuan." : "Kelola data karyawan dan proses closing penggajian pada menu Kelola."}</small></div></li></ul></div></div></div>`;
 };
 
 function presensi(t) {
