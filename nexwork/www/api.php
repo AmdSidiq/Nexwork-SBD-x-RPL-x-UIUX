@@ -59,9 +59,7 @@ if ($a === 'data') {
   } unset($x);
   $leave = q("SELECT c.id_pengajuan id, c.nip, c.jenis_pengajuan jenis, c.tanggal_mulai mulai, c.tanggal_selesai selesai, c.alasan, c.status st, c.alasan_penolakan tolak, d.nama_file file FROM cuti_izin c JOIN v_karyawan k ON k.nip=c.nip LEFT JOIN dokumen_pendukung d ON d.id_dokumen=c.id_dokumen WHERE {$sc[0]} ORDER BY c.id_pengajuan DESC", $sc[1])->fetchAll();
   foreach ($leave as &$l) $l['id'] = (int)$l['id']; unset($l);
-  $kc = $role === 'Manajer' ? ['ky.divisi=?', [$div]] : ($role === 'Admin HR' ? ['1=1', []] : ['ky.nip=?', [$nip]]);
-  $kor = q("SELECT k.id_koreksi id, p.nip, k.tanggal tgl, k.jenis, TIME_FORMAT(k.jam_koreksi,'%H:%i') jam, k.alasan, k.status st, k.tiket FROM koreksi_presensi k JOIN presensi p ON p.id_presensi=k.id_presensi JOIN v_karyawan ky ON ky.nip=p.nip WHERE {$kc[0]} ORDER BY k.id_koreksi DESC", $kc[1])->fetchAll();
-  foreach ($kor as &$kr) $kr['id'] = (int)$kr['id']; unset($kr);
+  $kor = [];
   $pw = $role === 'Admin HR' ? ['1=1', []] : ["nip=? AND status='Closed'", [$nip]];
   $pay = q("SELECT nip, periode per, gaji_pokok pokok, tunjangan tunj, potongan pot, adjustment adj, status st FROM penggajian WHERE {$pw[0]} ORDER BY periode DESC", $pw[1])->fetchAll();
   foreach ($pay as &$p) foreach (['pokok', 'tunj', 'pot', 'adj'] as $k) $p[$k] = (float)$p[$k]; unset($p);
