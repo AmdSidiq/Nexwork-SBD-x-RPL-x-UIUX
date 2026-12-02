@@ -285,7 +285,7 @@ function render() {
     ],
     e = me();
   $("#app").innerHTML =
-    `<div class="app"><aside class="side ${S.nav ? "open" : ""} ${S.hide ? "hid" : ""}"><div class="brand"><div class="logo">N</div>NEXWORK<button class="sbt" onclick="toggleNav()" aria-label="Sembunyikan menu">${ic("chevl")}</button></div>${g.map((x) => `<div class="gh">${x[0]}</div>${x[1].map((m) => `<button class="mi ${S.page === m[0] ? "on" : ""}" onclick="go('${m[0]}')">${ic(m[2])}<span>${m[1]}</span>${badge(m[0])}</button>`).join("")}`).join("")}<button class="sc" style="margin-top:auto" onclick="go('profil')">${av(e, 34)}<span><b>${e.nama}</b><small>${S.user.role}</small></span></button></aside><button class="sbo" onclick="toggleNav()" aria-label="Tampilkan menu">${ic("menu")}</button><div class="sh ${S.nav ? "open" : ""}" onclick="S.nav=0;render()"></div><div class="mn"><header class="tb"><div class="tbb"><div class="logo">N</div>NEXWORK</div><span class="dt">${new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</span></header><div class="pg ${S.anim ? "enter" : ""}">${PAGES[S.page]()}</div></div></div>${bnav(fl)}`;
+    `<div class="app"><aside class="side ${S.nav ? "open" : ""} ${S.hide ? "hid" : ""}"><div class="brand"><div class="logo">N</div>NEXWORK<button class="sbt" onclick="toggleNav()" aria-label="Sembunyikan menu">${ic("chevl")}</button></div>${g.map((x) => `<div class="gh">${x[0]}</div>${x[1].map((m) => `<button class="mi ${S.page === m[0] ? "on" : ""}" onclick="go('${m[0]}')">${ic(m[2])}<span>${m[1]}</span>${badge(m[0])}</button>`).join("")}`).join("")}<button class="sc" style="margin-top:auto" onclick="go('profil')">${av(e, 34)}<span><b>${e.nama}</b><small>${S.user.role}</small></span></button></aside><button class="sbo" onclick="toggleNav()" aria-label="Tampilkan menu">${ic("menu")}</button><div class="sh ${S.nav ? "open" : ""}" onclick="S.nav=0;render()"></div><div class="mn"><header class="tb"><div class="tbb"><div class="logo">N</div>NEXWORK</div><span class="dt">${new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</span><div class="notif-wrap">${notifBtnHtml()}</div></header><div class="pg ${S.anim ? "enter" : ""}">${PAGES[S.page]()}</div></div></div>${bnav(fl)}`;
   if (S.anim) setTimeout(() => (S.anim = 0));
 }
 
@@ -1320,6 +1320,8 @@ async function login() {
   });
   if (!j.ok) return e(j.pesan);
   await sync();
+  await loadNotif();
+  startNotifStream();
   S.page = "home";
   S.anim = 1;
   render();
@@ -1330,6 +1332,10 @@ function logout() {
     "Keluar dari NEXWORK",
     '<p class="mu">Sesi Anda akan diakhiri.</p>',
     () => {
+      stopNotifStream();
+      S.notifList = [];
+      S.notifOpen = false;
+      S.notifLastId = 0;
       api("logout").then(() => {
         S.user = null;
         S.nav = 0;
@@ -2049,7 +2055,119 @@ function presensi(t) {
 }
 (async () => {
   if (await sync()) {
+    await loadNotif();
+    startNotifStream();
     S.anim = 1;
     render();
   }
 })();
+
+IC.bell = "M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0";
+S.notifList = S.notifList || [];
+S.notifOpen = false;
+S.notifLastId = 0;
+let notifES = null;
+
+function escH(s) {
+  return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+function notifBtnHtml() {
+  const list = S.notifList || [];
+  const unread = list.filter((x) => !x.dibaca).length;
+  return `<button type="button" class="notif-btn" onclick="toggleNotif(event)" aria-label="Log Notifikasi" aria-expanded="${!!S.notifOpen}">${ic("bell")}${unread ? `<span class="notif-count">${unread > 99 ? "99+" : unread}</span>` : ""}</button>${S.notifOpen ? notifPanelHtml(list, unread) : ""}`;
+}
+
+function notifPanelHtml(list, unread) {
+  return `<div class="notif-panel" onclick="event.stopPropagation()"><div class="notif-hd"><div><b>Log Notifikasi</b><span class="notif-live"><i class="notif-dot"></i>Realtime</span></div>${unread ? `<button type="button" class="notif-readall" onclick="readAllNotif()">Tandai dibaca</button>` : ""}</div><div class="notif-list">${list.length ? list.map((n) => `<button type="button" class="notif-item ${n.dibaca ? "" : "unread"}" onclick="openNotif(${n.id})"><div class="notif-it-top"><b>${escH(n.judul)}</b><small>${escH(n.waktu || "")}</small></div><p>${escH(n.pesan)}</p></button>`).join("") : `<div class="notif-empty">Belum ada notifikasi.</div>`}</div></div>`;
+}
+
+function updateNotifUI() {
+  const w = document.querySelector(".notif-wrap");
+  if (w) w.innerHTML = notifBtnHtml();
+}
+
+function toggleNotif(ev) {
+  if (ev) ev.stopPropagation();
+  S.notifOpen = !S.notifOpen;
+  updateNotifUI();
+}
+
+async function loadNotif() {
+  const r = await api("notif");
+  if (!r || !r.ok) return;
+  S.notifList = r.items || [];
+  S.notifLastId = S.notifList.reduce((m, x) => Math.max(m, x.id || 0), 0);
+  updateNotifUI();
+}
+
+async function openNotif(id) {
+  const item = (S.notifList || []).find((x) => x.id === id);
+  S.notifOpen = false;
+  if (item) {
+    if (!item.dibaca) {
+      item.dibaca = 1;
+      api("notif_read", { id });
+    }
+    if (item.tab) S.pt = item.tab;
+    go(item.page || "home");
+  } else {
+    updateNotifUI();
+  }
+}
+
+async function readAllNotif() {
+  (S.notifList || []).forEach((x) => (x.dibaca = 1));
+  updateNotifUI();
+  await api("notif_read", { all: true });
+}
+
+function stopNotifStream() {
+  if (notifES) {
+    notifES.close();
+    notifES = null;
+  }
+}
+
+function startNotifStream() {
+  stopNotifStream();
+  if (!S.user || typeof EventSource === "undefined") return;
+  const connect = () => {
+    if (!S.user) return;
+    notifES = new EventSource("api.php?a=notif_stream&last=" + (S.notifLastId || 0));
+    notifES.addEventListener("notif", async (ev) => {
+      try {
+        const rows = JSON.parse(ev.data || "[]");
+        if (!rows.length) return;
+        const existing = new Set((S.notifList || []).map((x) => x.id));
+        const fresh = rows.filter((x) => !existing.has(x.id));
+        if (!fresh.length) return;
+        S.notifList = [...fresh.slice().reverse(), ...(S.notifList || [])].slice(0, 50);
+        S.notifLastId = Math.max(S.notifLastId || 0, ...fresh.map((x) => x.id || 0));
+        updateNotifUI();
+        if (S.set && S.set.notif) {
+          const last = fresh[fresh.length - 1];
+          toast(`${last.judul}: ${last.pesan}`);
+        }
+        await sync();
+        if (!S.notifOpen && !document.querySelector(".ov")) {
+          const ae = document.activeElement;
+          if (!ae || !/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) render();
+        }
+      } catch (e) {}
+    });
+    notifES.onerror = () => {
+      if (notifES && notifES.readyState === EventSource.CLOSED && S.user) {
+        setTimeout(connect, 2000);
+      }
+    };
+  };
+  connect();
+}
+
+document.addEventListener("click", (e) => {
+  if (S.notifOpen && !e.target.closest(".notif-wrap")) {
+    S.notifOpen = false;
+    updateNotifUI();
+  }
+});

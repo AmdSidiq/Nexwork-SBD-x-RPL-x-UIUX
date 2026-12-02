@@ -43,7 +43,35 @@ if ($a === 'logout') { session_destroy(); out(['ok' => true]); }
 if (empty($_SESSION['u'])) out(['ok' => false, 'pesan' => 'Belum login.'], 401);
 $U = $_SESSION['u']; $role = $U['role']; $nip = $U['nip']; $today = date('Y-m-d');
 function need($r) { global $role; if ($role !== $r) out(['ok' => false, 'pesan' => 'Anda tidak punya akses.'], 403); }
+function ensure_notif_table() {
+  static $ready = false;
+  if ($ready) return;
+  global $db;
+  $db->exec("CREATE TABLE IF NOT EXISTS notifikasi (
+    id_notifikasi INT AUTO_INCREMENT PRIMARY KEY,
+    nip VARCHAR(20) NOT NULL,
+    judul VARCHAR(120) NOT NULL,
+    pesan VARCHAR(255) NOT NULL,
+    target_page VARCHAR(40) NOT NULL DEFAULT 'home',
+    target_tab VARCHAR(40) DEFAULT NULL,
+    dibaca TINYINT(1) NOT NULL DEFAULT 0,
+    dibuat_pada DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_notif_nip_id (nip, id_notifikasi)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $ready = true;
+}
+function kirim_notif($toNip, $judul, $pesan, $targetPage = 'home', $targetTab = null) {
+  if (!$toNip) return;
+  ensure_notif_table();
+  q('INSERT INTO notifikasi (nip, judul, pesan, target_page, target_tab) VALUES (?,?,?,?,?)', [$toNip, substr($judul, 0, 120), substr($pesan, 0, 255), $targetPage, $targetTab]);
+}
+function notif_manajer_div($divisi, $excludeNip, $judul, $pesan, $targetPage = 'appr', $targetTab = null) {
+  foreach (q("SELECT p.nip FROM v_pengguna p JOIN v_karyawan k ON k.nip=p.nip WHERE p.role='Manajer' AND k.divisi=? AND p.nip<>?", [$divisi, $excludeNip])->fetchAll() as $m) {
+    kirim_notif($m['nip'], $judul, $pesan, $targetPage, $targetTab);
+  }
+}
 $div = q('SELECT divisi FROM v_karyawan WHERE nip=?', [$nip])->fetchColumn();
+$namaSaya = q('SELECT nama_lengkap FROM karyawan WHERE nip=?', [$nip])->fetchColumn() ?: $nip;
 
 if ($a === 'data') {
   $emp = q("SELECT nip, nama_lengkap nama, divisi, jabatan, gaji_pokok gaji, tunjangan tunj, IF(status_kepegawaian='nonaktif','nonaktif','aktif') status, tanggal_masuk masuk, no_telepon telp, email, foto FROM v_karyawan ORDER BY nip")->fetchAll();
@@ -76,12 +104,16 @@ if ($a === 'checkin') {
   if (q('SELECT 1 FROM presensi WHERE nip=? AND tanggal=?', [$nip, $today])->fetch()) bad('Anda sudah check-in hari ini.');
   $path = simpan_gambar($in['foto'] ?? '', 'selfie_' . $nip);
   $now = date('H:i:s');
-  q('INSERT INTO presensi (nip,tanggal,jam_check_in,lokasi,selfie,status_kehadiran) VALUES (?,?,?,?,?,?)', [$nip, $today, $now, substr($in['lokasi'] ?? '', 0, 100), $path, $now > '08:15:00' ? 'terlambat' : 'hadir']);
+  $stIn = $now > '08:15:00' ? 'terlambat' : 'hadir';
+  q('INSERT INTO presensi (nip,tanggal,jam_check_in,lokasi,selfie,status_kehadiran) VALUES (?,?,?,?,?,?)', [$nip, $today, $now, substr($in['lokasi'] ?? '', 0, 100), $path, $stIn]);
+  kirim_notif($nip, 'Presensi masuk tercatat', 'Check-in pukul ' . substr($now, 0, 5) . " ($stIn).", 'presensi');
   out(['ok' => true]);
 }
 if ($a === 'checkout') {
   if ($role !== 'Karyawan') bad('Hanya Karyawan yang dapat melakukan check-out.');
-  $n = q('UPDATE presensi SET jam_check_out=? WHERE nip=? AND tanggal=? AND jam_check_out IS NULL', [date('H:i:s'), $nip, $today])->rowCount();
+  $outTime = date('H:i:s');
+  $n = q('UPDATE presensi SET jam_check_out=? WHERE nip=? AND tanggal=? AND jam_check_out IS NULL', [$outTime, $nip, $today])->rowCount();
+  if ($n) kirim_notif($nip, 'Presensi keluar tercatat', 'Check-out pukul ' . substr($outTime, 0, 5) . '.', 'presensi');
   $n ? out(['ok' => true]) : bad('Belum check-in atau sudah check-out.');
 }
 if ($a === 'koreksi') {
@@ -89,7 +121,9 @@ if ($a === 'koreksi') {
   $p = q('SELECT id_presensi FROM presensi WHERE nip=? AND tanggal=?', [$nip, $in['tgl'] ?? ''])->fetchColumn();
   if (!$p) bad('Data presensi tidak ditemukan.');
   $t = preg_match('/^TKT-\d{4}$/', $in['tiket'] ?? '') ? $in['tiket'] : 'TKT-' . random_int(1000, 9999);
-  q('INSERT INTO koreksi_presensi (id_presensi,tanggal,jenis,jam_koreksi,alasan,tiket) VALUES (?,?,?,?,?,?)', [$p, $in['tgl'], in_array($in['jenis'] ?? '', ['masuk', 'keluar']) ? $in['jenis'] : 'masuk', $in['jam'] ?? '', $in['alasan'] ?? '', $t]);
+  $jKor = in_array($in['jenis'] ?? '', ['masuk', 'keluar']) ? $in['jenis'] : 'masuk';
+  q('INSERT INTO koreksi_presensi (id_presensi,tanggal,jenis,jam_koreksi,alasan,tiket) VALUES (?,?,?,?,?,?)', [$p, $in['tgl'], $jKor, $in['jam'] ?? '', $in['alasan'] ?? '', $t]);
+  notif_manajer_div($div, $nip, 'Pengajuan koreksi presensi', "$namaSaya mengajukan koreksi jam $jKor ({$in['tgl']}).", 'appr');
   out(['ok' => true, 'tiket' => $t]);
 }
 if ($a === 'ajukan') {
@@ -113,11 +147,13 @@ if ($a === 'ajukan') {
     $doc = $db->lastInsertId();
   }
   q('INSERT INTO cuti_izin (nip,id_dokumen,jenis_pengajuan,tanggal_mulai,tanggal_selesai,alasan) VALUES (?,?,?,?,?,?)', [$nip, $doc, $j, $m, $s, $_POST['alasan'] ?? '']);
+  notif_manajer_div($div, $nip, "Pengajuan $j baru", "$namaSaya mengajukan $j ($m s.d. $s).", 'appr');
   out(['ok' => true]);
 }
 if ($a === 'batal') {
   if ($role !== 'Karyawan') bad('Hanya Karyawan yang dapat membatalkan pengajuan cuti.');
   $n = q("UPDATE cuti_izin SET status='menunggu pembatalan' WHERE id_pengajuan=? AND nip=? AND status='disetujui'", [$in['id'] ?? 0, $nip])->rowCount();
+  if ($n) notif_manajer_div($div, $nip, 'Permintaan pembatalan cuti', "$namaSaya mengajukan pembatalan cuti.", 'appr');
   $n ? out(['ok' => true]) : bad('Pengajuan tidak dapat dibatalkan.');
 }
 if ($a === 'putus') {
@@ -135,7 +171,14 @@ if ($a === 'putus') {
   } else {
     q('UPDATE cuti_izin SET status=?, alasan_penolakan=? WHERE id_pengajuan=?', [$bt ? 'disetujui' : 'ditolak', substr($in['alasan'] ?? '', 0, 255), $l['id_pengajuan']]);
   }
-  $db->commit(); out(['ok' => true]);
+  $db->commit();
+  if (!empty($in['ok'])) {
+    kirim_notif($l['nip'], $bt ? 'Pembatalan cuti disetujui' : "Pengajuan {$l['jenis_pengajuan']} disetujui", "Pengajuan {$l['jenis_pengajuan']} ({$l['tanggal_mulai']} s.d. {$l['tanggal_selesai']}) telah " . ($bt ? 'dibatalkan.' : 'disetujui.'), 'cuti');
+  } else {
+    $alTol = trim($in['alasan'] ?? '');
+    kirim_notif($l['nip'], $bt ? 'Pembatalan cuti ditolak' : "Pengajuan {$l['jenis_pengajuan']} ditolak", ($alTol ? "Alasan: $alTol" : "Pengajuan {$l['jenis_pengajuan']} Anda ditolak."), 'cuti');
+  }
+  out(['ok' => true]);
 }
 if ($a === 'putus_koreksi') {
   need('Manajer');
@@ -157,7 +200,9 @@ if ($a === 'putus_koreksi') {
   } else {
     q("UPDATE koreksi_presensi SET status='ditolak' WHERE id_koreksi=?", [$k['id_koreksi']]);
   }
-  $db->commit(); out(['ok' => true]);
+  $db->commit();
+  kirim_notif($k['nip'], !empty($in['ok']) ? 'Koreksi presensi disetujui' : 'Koreksi presensi ditolak', "Koreksi jam {$k['jenis']} tanggal {$k['tanggal']} telah " . (!empty($in['ok']) ? 'disetujui.' : 'ditolak.'), 'presensi');
+  out(['ok' => true]);
 }
 function get_or_create_jabatan($namaDivisi, $namaJabatan, $gaji = 0, $tunj = 0) {
   global $db;
@@ -212,7 +257,9 @@ if ($a === 'emp_off') {
 }
 if ($a === 'unlock') {
   need('Admin HR');
+  $unNip = q('SELECT nip FROM pengguna WHERE username=?', [$in['u'] ?? ''])->fetchColumn();
   q("UPDATE pengguna SET status_akun='aktif', percobaan_gagal=0 WHERE username=?", [$in['u'] ?? '']);
+  if ($unNip) kirim_notif($unNip, 'Akun dibuka kembali', 'Akun Anda telah dibuka oleh Admin HR.', 'profil');
   out(['ok' => true]);
 }
 if ($a === 'hitung') {
@@ -242,7 +289,11 @@ if ($a === 'closing') {
   q("UPDATE penggajian SET status='Closed' WHERE periode=?", [$per]);
   foreach (q('SELECT id_penggajian, nip FROM penggajian WHERE periode=? AND id_penggajian NOT IN (SELECT id_penggajian FROM slip_gaji)', [$per])->fetchAll() as $r)
     q('INSERT INTO slip_gaji (id_penggajian,periode,tanggal_dibuat,file_pdf) VALUES (?,?,?,?)', [$r['id_penggajian'], $per, $today, "slip/{$r['nip']}_$per.pdf"]);
-  $db->commit(); out(['ok' => true]);
+  $db->commit();
+  foreach (q('SELECT DISTINCT nip FROM penggajian WHERE periode=?', [$per])->fetchAll() as $r) {
+    kirim_notif($r['nip'], 'Slip gaji tersedia', "Slip gaji periode $per telah diterbitkan.", 'slip');
+  }
+  out(['ok' => true]);
 }
 if ($a === 'foto') { q('UPDATE karyawan SET foto=? WHERE nip=?', [simpan_gambar($in['data'] ?? '', 'foto_' . $nip), $nip]); out(['ok' => true]); }
 if ($a === 'foto_hapus') { q('UPDATE karyawan SET foto=NULL WHERE nip=?', [$nip]); out(['ok' => true]); }
@@ -251,6 +302,7 @@ if ($a === 'kontak') {
   if (q('SELECT 1 FROM karyawan WHERE LOWER(email)=? AND nip<>?', [strtolower($in['email']), $nip])->fetch()) bad('Email sudah dipakai karyawan lain.');
   if (!preg_match('/^\+?\d{8,15}$/', $in['telp'] ?? '')) bad('Nomor telepon harus 8 sampai 15 digit.');
   q('UPDATE karyawan SET email=?, no_telepon=? WHERE nip=?', [strtolower($in['email']), $in['telp'], $nip]);
+  kirim_notif($nip, 'Kontak diperbarui', 'Email dan nomor telepon profil Anda berhasil diperbarui.', 'profil', 'profil');
   out(['ok' => true]);
 }
 if ($a === 'password') {
@@ -258,6 +310,53 @@ if ($a === 'password') {
   if (!password_verify($in['old'] ?? '', $u['password'])) bad('Password saat ini salah.');
   if (strlen($in['new'] ?? '') < 6) bad('Password baru minimal 6 karakter.');
   q('UPDATE pengguna SET password=? WHERE id_pengguna=?', [password_hash($in['new'], PASSWORD_DEFAULT), $U['id']]);
+  kirim_notif($nip, 'Password diperbarui', 'Password akun Anda berhasil diubah.', 'profil', 'priv');
   out(['ok' => true]);
+}
+if ($a === 'notif') {
+  ensure_notif_table();
+  $rows = q('SELECT id_notifikasi id, judul, pesan, target_page page, target_tab tab, dibaca, DATE_FORMAT(dibuat_pada, "%d %b %H:%i") waktu FROM notifikasi WHERE nip=? ORDER BY id_notifikasi DESC LIMIT 50', [$nip])->fetchAll();
+  foreach ($rows as &$r) { $r['id'] = (int)$r['id']; $r['dibaca'] = (int)$r['dibaca']; } unset($r);
+  $unread = (int)q('SELECT COUNT(*) FROM notifikasi WHERE nip=? AND dibaca=0', [$nip])->fetchColumn();
+  out(['ok' => true, 'items' => $rows, 'unread' => $unread]);
+}
+if ($a === 'notif_read') {
+  ensure_notif_table();
+  if (!empty($in['all'])) {
+    q('UPDATE notifikasi SET dibaca=1 WHERE nip=? AND dibaca=0', [$nip]);
+  } else {
+    q('UPDATE notifikasi SET dibaca=1 WHERE id_notifikasi=? AND nip=?', [(int)($in['id'] ?? 0), $nip]);
+  }
+  out(['ok' => true]);
+}
+if ($a === 'notif_stream') {
+  ensure_notif_table();
+  $last = (int)($_GET['last'] ?? 0);
+  session_write_close();
+  @ini_set('output_buffering', 'off');
+  @ini_set('zlib.output_compression', false);
+  header('Content-Type: text/event-stream; charset=utf-8');
+  header('Cache-Control: no-cache');
+  header('X-Accel-Buffering: no');
+  while (ob_get_level() > 0) @ob_end_flush();
+  $end = time() + 25;
+  while (time() < $end) {
+    if (connection_aborted()) break;
+    $rows = q('SELECT id_notifikasi id, judul, pesan, target_page page, target_tab tab, dibaca, DATE_FORMAT(dibuat_pada, "%d %b %H:%i") waktu FROM notifikasi WHERE nip=? AND id_notifikasi>? ORDER BY id_notifikasi ASC', [$nip, $last])->fetchAll();
+    if ($rows) {
+      foreach ($rows as &$r) {
+        $r['id'] = (int)$r['id'];
+        $r['dibaca'] = (int)$r['dibaca'];
+        if ($r['id'] > $last) $last = $r['id'];
+      } unset($r);
+      echo "event: notif\ndata: " . json_encode($rows) . "\n\n";
+      @flush();
+    } else {
+      echo ": ping\n\n";
+      @flush();
+    }
+    sleep(1);
+  }
+  exit;
 }
 bad('Aksi tidak dikenal.');
