@@ -2063,6 +2063,7 @@ S.notifList = S.notifList || [];
 S.notifOpen = false;
 S.notifLastId = 0;
 let notifES = null;
+let notifPoll = null;
 
 function escH(s) {
   return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -2089,12 +2090,40 @@ function toggleNotif(ev) {
   updateNotifUI();
 }
 
-async function loadNotif() {
+async function handleIncomingNotif(rows, notifyNew) {
+  if (!rows || !rows.length) return;
+  const prevLast = S.notifLastId || 0;
+  const existing = new Set((S.notifList || []).map((x) => x.id));
+  const fresh = rows.filter((x) => !existing.has(x.id));
+  if (!fresh.length) return;
+  S.notifList = [...fresh.sort((a, b) => b.id - a.id), ...(S.notifList || [])].slice(0, 50);
+  S.notifLastId = Math.max(prevLast, ...fresh.map((x) => x.id || 0));
+  updateNotifUI();
+  if (notifyNew) {
+    if (S.set && S.set.notif) {
+      const last = fresh[0];
+      toast(`${last.judul}: ${last.pesan}`);
+    }
+    await sync();
+    if (!S.notifOpen && !document.querySelector(".ov")) {
+      const ae = document.activeElement;
+      if (!ae || !/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) render();
+    }
+  }
+}
+
+async function loadNotif(notifyNew = false) {
+  if (!S.user) return;
   const r = await api("notif");
   if (!r || !r.ok) return;
-  S.notifList = r.items || [];
-  S.notifLastId = S.notifList.reduce((m, x) => Math.max(m, x.id || 0), 0);
-  updateNotifUI();
+  if (!notifyNew) {
+    S.notifList = r.items || [];
+    S.notifLastId = S.notifList.reduce((m, x) => Math.max(m, x.id || 0), 0);
+    updateNotifUI();
+  } else {
+    const fresh = (r.items || []).filter((x) => (x.id || 0) > (S.notifLastId || 0));
+    await handleIncomingNotif(fresh, true);
+  }
 }
 
 async function openNotif(id) {
@@ -2123,33 +2152,26 @@ function stopNotifStream() {
     notifES.close();
     notifES = null;
   }
+  if (notifPoll) {
+    clearInterval(notifPoll);
+    notifPoll = null;
+  }
 }
 
 function startNotifStream() {
   stopNotifStream();
-  if (!S.user || typeof EventSource === "undefined") return;
+  if (!S.user) return;
+  notifPoll = setInterval(() => {
+    if (S.user) loadNotif(true);
+  }, 5000);
+  if (typeof EventSource === "undefined") return;
   const connect = () => {
     if (!S.user) return;
     notifES = new EventSource("api.php?a=notif_stream&last=" + (S.notifLastId || 0));
     notifES.addEventListener("notif", async (ev) => {
       try {
         const rows = JSON.parse(ev.data || "[]");
-        if (!rows.length) return;
-        const existing = new Set((S.notifList || []).map((x) => x.id));
-        const fresh = rows.filter((x) => !existing.has(x.id));
-        if (!fresh.length) return;
-        S.notifList = [...fresh.slice().reverse(), ...(S.notifList || [])].slice(0, 50);
-        S.notifLastId = Math.max(S.notifLastId || 0, ...fresh.map((x) => x.id || 0));
-        updateNotifUI();
-        if (S.set && S.set.notif) {
-          const last = fresh[fresh.length - 1];
-          toast(`${last.judul}: ${last.pesan}`);
-        }
-        await sync();
-        if (!S.notifOpen && !document.querySelector(".ov")) {
-          const ae = document.activeElement;
-          if (!ae || !/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) render();
-        }
+        await handleIncomingNotif(rows, true);
       } catch (e) {}
     });
     notifES.onerror = () => {
