@@ -2486,24 +2486,24 @@ body {
   position: relative;
   width: 38px;
   height: 38px;
-  border-radius: 10px;
-  border: 1px solid var(--ln);
-  background: var(--sf);
-  color: var(--tx);
+  border-radius: 50%;
+  border: 0;
+  background: var(--mu);
+  color: #fff;
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: background .15s
+  transition: background .15s, transform .12s
 }
 
 .notif-btn:hover {
-  background: var(--pb)
+  background: var(--pk)
 }
 
 .notif-count {
   position: absolute;
-  top: -5px;
-  right: -5px;
+  top: -3px;
+  right: -3px;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -2540,25 +2540,7 @@ body {
 }
 
 .notif-hd b {
-  font-size: 14px;
-  margin-right: 8px
-}
-
-.notif-live {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--gr);
-  font-weight: 500
-}
-
-.notif-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--gr);
-  display: inline-block
+  font-size: 14px
 }
 
 .notif-readall {

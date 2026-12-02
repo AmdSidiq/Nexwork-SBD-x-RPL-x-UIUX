@@ -1283,6 +1283,7 @@ async function act(a, b, msg) {
     return false;
   }
   await sync();
+  await loadNotif();
   if (msg) toast(msg);
   render();
   return true;
@@ -1303,6 +1304,7 @@ DB.save = (t, r) => {
     api("ajukan", 0, f).then(async (x) => {
       if (!x.ok) toast(x.pesan);
       await sync();
+      await loadNotif();
       render();
     });
   }
@@ -2073,7 +2075,7 @@ function notifBtnHtml() {
 }
 
 function notifPanelHtml(list, unread) {
-  return `<div class="notif-panel" onclick="event.stopPropagation()"><div class="notif-hd"><div><b>Log Notifikasi</b><span class="notif-live"><i class="notif-dot"></i>Realtime</span></div>${unread ? `<button type="button" class="notif-readall" onclick="readAllNotif()">Tandai dibaca</button>` : ""}</div><div class="notif-list">${list.length ? list.map((n) => `<button type="button" class="notif-item ${n.dibaca ? "" : "unread"}" onclick="openNotif(${n.id})"><div class="notif-it-top"><b>${escH(n.judul)}</b><small>${escH(n.waktu || "")}</small></div><p>${escH(n.pesan)}</p></button>`).join("") : `<div class="notif-empty">Belum ada notifikasi.</div>`}</div></div>`;
+  return `<div class="notif-panel" onclick="event.stopPropagation()"><div class="notif-hd"><b>Log Notifikasi</b>${unread ? `<button type="button" class="notif-readall" onclick="readAllNotif()">Tandai dibaca</button>` : ""}</div><div class="notif-list">${list.length ? list.map((n) => `<button type="button" class="notif-item ${n.dibaca ? "" : "unread"}" onclick="openNotif(${n.id})"><div class="notif-it-top"><b>${escH(n.judul)}</b><small>${escH(n.waktu || "")}</small></div><p>${escH(n.pesan)}</p></button>`).join("") : `<div class="notif-empty">Belum ada notifikasi.</div>`}</div></div>`;
 }
 
 function updateNotifUI() {
@@ -2152,7 +2154,7 @@ function startNotifStream() {
     });
     notifES.onerror = () => {
       if (notifES && notifES.readyState === EventSource.CLOSED && S.user) {
-        setTimeout(connect, 2000);
+        setTimeout(connect, 300);
       }
     };
   };

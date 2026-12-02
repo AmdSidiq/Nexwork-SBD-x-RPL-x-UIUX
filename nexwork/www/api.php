@@ -335,11 +335,15 @@ if ($a === 'notif_stream') {
   session_write_close();
   @ini_set('output_buffering', 'off');
   @ini_set('zlib.output_compression', false);
+  if (function_exists('apache_setenv')) @apache_setenv('no-gzip', '1');
   header('Content-Type: text/event-stream; charset=utf-8');
   header('Cache-Control: no-cache');
   header('X-Accel-Buffering: no');
   while (ob_get_level() > 0) @ob_end_flush();
+  echo ": ok\n\n";
+  @flush();
   $end = time() + 25;
+  $tick = 0;
   while (time() < $end) {
     if (connection_aborted()) break;
     $rows = q('SELECT id_notifikasi id, judul, pesan, target_page page, target_tab tab, dibaca, DATE_FORMAT(dibuat_pada, "%d %b %H:%i") waktu FROM notifikasi WHERE nip=? AND id_notifikasi>? ORDER BY id_notifikasi ASC', [$nip, $last])->fetchAll();
@@ -351,11 +355,11 @@ if ($a === 'notif_stream') {
       } unset($r);
       echo "event: notif\ndata: " . json_encode($rows) . "\n\n";
       @flush();
-    } else {
+    } else if (++$tick % 4 === 0) {
       echo ": ping\n\n";
       @flush();
     }
-    sleep(1);
+    usleep(250000);
   }
   exit;
 }
