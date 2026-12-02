@@ -632,7 +632,7 @@ const PAGES = {
         : t === "set"
           ? `<div class="sw" style="margin-top:12px"><p>Notifikasi<small class="mu">Pemberitahuan keputusan cuti dan koreksi.</small></p><input type="checkbox" ${s.notif ? "checked" : ""} onchange="S.set.notif=this.checked;toast('Pengaturan disimpan')" aria-label="Notifikasi"></div><div class="sw"><p>Validasi radius kantor<small class="mu">Tolak presensi di luar ${OFF.r} m dari kantor.</small></p><input type="checkbox" ${s.geo ? "checked" : ""} onchange="S.set.geo=this.checked;toast('Pengaturan disimpan')" aria-label="Validasi radius"></div>`
           : `<div class="sw" style="padding-top:0"><p>Sembunyikan nominal gaji<small class="mu">Nominal ditampilkan sebagai titik di seluruh halaman.</small></p><input type="checkbox" ${s.mask ? "checked" : ""} onchange="S.set.mask=this.checked;render()" aria-label="Sembunyikan nominal"></div><form onsubmit="event.preventDefault();ubahPw()"><h3 style="margin-top:16px">Ubah password</h3><label for="po">Password saat ini</label><input id="po" type="password" required><div class="f2"><div><label for="pn">Password baru</label><input id="pn" type="password" minlength="6" required></div><div><label for="pk2">Ulangi password baru</label><input id="pk2" type="password" required></div></div><button class="btn" style="margin-top:14px">Perbarui password</button></form>`;
-    return `<div class="hd"><h1>Profil dan pengaturan</h1><p>Kelola akun, tampilan, dan privasi Anda.</p></div><div class="cols" style="grid-template-columns:300px 1fr"><div class="card prof-card"><div class="prof-av-wrap">${av(e, 108)}<label class="prof-av-edit" title="Ganti foto" aria-label="Ganti foto"><input type="file" accept="image/*" hidden onchange="foto(this)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></label>${e.foto ? '<button type="button" class="prof-av-del" title="Hapus foto" aria-label="Hapus foto" onclick="delFoto()"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>' : ""}</div><h3 class="prof-name">${e.nama}</h3><p class="prof-sub">${e.jabatan}</p><div class="prof-badge">${bd(u.role)}</div><button class="btn danger w prof-logout" onclick="logout()">Keluar</button></div>
+    return `<div class="hd"><h1>Profil dan pengaturan</h1><p>Kelola akun, tampilan, dan privasi Anda.</p></div><div class="cols prof-cols" style="grid-template-columns:300px 1fr"><div class="card prof-card"><div class="prof-av-wrap">${av(e, 108)}<label class="prof-av-edit" title="Ganti foto" aria-label="Ganti foto"><input type="file" accept="image/*" hidden onchange="foto(this)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></label>${e.foto ? '<button type="button" class="prof-av-del" title="Hapus foto" aria-label="Hapus foto" onclick="delFoto()"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>' : ""}</div><h3 class="prof-name">${e.nama}</h3><p class="prof-sub">${e.jabatan}</p><div class="prof-badge">${bd(u.role)}</div><button class="btn danger w prof-logout" onclick="logout()">Keluar</button></div>
  <div class="card"><div class="tabs">${[
    ["profil", "Profil"],
    ["set", "Pengaturan"],
@@ -1645,12 +1645,7 @@ function badge(k) {
 }
 
 function bnav(fl) {
-  return `<nav class="bn" aria-label="Navigasi utama"><div class="bs">${fl.map((x) => `<button class="${S.page === x[0] ? "on" : ""}" onclick="go('${x[0]}')">${ic(x[2])}<span>${x[1].split(" ")[0]}</span>${badge(x[0])}</button>`).join("")}</div><button class="bh" onclick="toggleBar()" aria-label="Sembunyikan taskbar">${ic("down")}</button></nav><button class="bsh" onclick="toggleBar()" aria-label="Tampilkan taskbar">${ic("up")}</button>`;
-}
-
-function toggleBar() {
-  S.bnh = !S.bnh;
-  document.body.classList.toggle("bnh", S.bnh);
+  return `<nav class="bn" aria-label="Navigasi utama"><div class="bs">${fl.map((x) => `<button class="${S.page === x[0] ? "on" : ""}" onclick="go('${x[0]}')">${ic(x[2])}<span>${x[1].split(" ")[0]}</span>${badge(x[0])}</button>`).join("")}</div></nav>`;
 }
 
 function countUp() {
@@ -1667,7 +1662,6 @@ function countUp() {
 const _r2 = render;
 render = function () {
   _r2();
-  document.body.classList.toggle("bnh", !!S.bnh);
   countUp();
   const o = document.querySelector(".bn .on");
   if (o && o.scrollIntoView)
