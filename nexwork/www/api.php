@@ -45,13 +45,13 @@ $U = $_SESSION['u']; $role = $U['role']; $nip = $U['nip']; $today = date('Y-m-d'
 function need($r) { global $role; if ($role !== $r) out(['ok' => false, 'pesan' => 'Anda tidak punya akses.'], 403); }
 function has_table($t) {
   static $c = [];
-  if (!isset($c[$t])) $c[$t] = (bool)q('SHOW TABLES LIKE ?', [$t])->fetchColumn();
+  if (!isset($c[$t])) $c[$t] = (bool)q('SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?', [$t])->fetchColumn();
   return $c[$t];
 }
 function has_col($t, $col) {
   static $c = [];
   $k = "$t.$col";
-  if (!isset($c[$k])) $c[$k] = has_table($t) && (bool)q("SHOW COLUMNS FROM `$t` LIKE ?", [$col])->fetchColumn();
+  if (!isset($c[$k])) $c[$k] = (bool)q('SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?', [$t, $col])->fetchColumn();
   return $c[$k];
 }
 function ensure_notif_table() {
