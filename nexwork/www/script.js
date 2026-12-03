@@ -285,7 +285,7 @@ function render() {
     ],
     e = me();
   $("#app").innerHTML =
-    `<div class="app"><aside class="side ${S.nav ? "open" : ""} ${S.hide ? "hid" : ""}"><div class="brand"><div class="logo">N</div>NEXWORK<button class="sbt" onclick="toggleNav()" aria-label="Sembunyikan menu">${ic("chevl")}</button></div>${g.map((x) => `<div class="gh">${x[0]}</div>${x[1].map((m) => `<button class="mi ${S.page === m[0] ? "on" : ""}" onclick="go('${m[0]}')">${ic(m[2])}<span>${m[1]}</span>${badge(m[0])}</button>`).join("")}`).join("")}<button class="sc" style="margin-top:auto" onclick="go('profil')">${av(e, 34)}<span><b>${e.nama}</b><small>${S.user.role}</small></span></button></aside><button class="sbo" onclick="toggleNav()" aria-label="Tampilkan menu">${ic("menu")}</button><div class="sh ${S.nav ? "open" : ""}" onclick="S.nav=0;render()"></div><div class="mn"><header class="tb"><div class="tbb"><div class="logo">N</div>NEXWORK</div><span class="dt">${new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</span><div class="notif-wrap">${notifBtnHtml()}</div></header><div class="pg ${S.anim ? "enter" : ""}">${PAGES[S.page]()}</div></div></div>${bnav(fl)}`;
+    `<div class="app"><aside class="side ${S.nav ? "open" : ""} ${S.hide ? "hid" : ""}"><div class="brand"><div class="logo" style="padding:0;overflow:hidden"><img src="logo.jpg" alt="NEXWORK" style="width:100%;height:100%;object-fit:cover;display:block"></div>NEXWORK<button class="sbt" onclick="toggleNav()" aria-label="Sembunyikan menu">${ic("chevl")}</button></div>${g.map((x) => `<div class="gh">${x[0]}</div>${x[1].map((m) => `<button class="mi ${S.page === m[0] ? "on" : ""}" onclick="go('${m[0]}')">${ic(m[2])}<span>${m[1]}</span>${badge(m[0])}</button>`).join("")}`).join("")}<button class="sc" style="margin-top:auto" onclick="go('profil')">${av(e, 34)}<span><b>${e.nama}</b><small>${S.user.role}</small></span></button></aside><button class="sbo" onclick="toggleNav()" aria-label="Tampilkan menu">${ic("menu")}</button><div class="sh ${S.nav ? "open" : ""}" onclick="S.nav=0;render()"></div><div class="mn"><header class="tb"><div class="tbb"><div class="logo" style="padding:0;overflow:hidden"><img src="logo.jpg" alt="NEXWORK" style="width:100%;height:100%;object-fit:cover;display:block"></div>NEXWORK</div><span class="dt">${new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</span><div class="notif-wrap">${notifBtnHtml()}</div></header><div class="pg ${S.anim ? "enter" : ""}">${PAGES[S.page]()}</div></div></div>${bnav(fl)}`;
   if (S.anim) setTimeout(() => (S.anim = 0));
 }
 
@@ -295,7 +295,7 @@ function loginView() {
     ["Manajer", "users"],
     ["Admin HR", "wallet"],
   ];
-  return `<div class="login"><div class="lh"><div class="brand" style="padding:0"><div class="logo" style="background:#A6B3E0;color:#21242D">N</div>NEXWORK</div><div><h1>Pusat Informasi & Administrasi Karyawan.</h1><ul><li>${ic("pin")}Presensi dengan lokasi dan foto selfie</li><li>${ic("cuti")}Pengajuan dan persetujuan cuti online</li><li>${ic("slip")}Slip gaji digital setiap periode</li></ul></div><small style="color:#8A95BB">Tulip Developer Teams · Universitas Lampung</small></div>
+  return `<div class="login"><div class="lh"><div class="brand" style="padding:0"><div class="logo" style="padding:0;overflow:hidden"><img src="logo.jpg" alt="NEXWORK" style="width:100%;height:100%;object-fit:cover;display:block"></div>NEXWORK</div><div><h1>Pusat Informasi & Administrasi Karyawan.</h1><ul><li>${ic("pin")}Presensi dengan lokasi dan foto selfie</li><li>${ic("cuti")}Pengajuan dan persetujuan cuti online</li><li>${ic("slip")}Slip gaji digital setiap periode</li></ul></div><small style="color:#8A95BB">Tulip Developer Teams · Universitas Lampung</small></div>
  <div class="lb"><form onsubmit="event.preventDefault();login()"><h1>Masuk</h1><p class="mu" style="margin:4px 0 8px">Masukkan NIP dan password sesuai dengan role anda.</p>
  <label for="lu">NIP</label><input id="lu" inputmode="numeric" autocomplete="username" required><label for="lp">Password</label><div class="pw"><input id="lp" type="password" autocomplete="current-password" required><button type="button" aria-label="Tampilkan password" aria-pressed="false" onclick="const p=$('#lp');p.type=p.type==='password'?'text':'password';this.setAttribute('aria-pressed',p.type==='text')">${ic("eye")}</button></div><div id="le"></div><button class="btn w" style="margin-top:18px;padding:11px">Masuk</button><div class="hint">Akun terkunci setelah 5 kali gagal.</div></form></div></div>`;
 }
@@ -2063,6 +2063,7 @@ S.notifList = S.notifList || [];
 S.notifOpen = false;
 S.notifLastId = 0;
 let notifES = null;
+let notifPoll = null;
 
 function escH(s) {
   return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -2089,12 +2090,40 @@ function toggleNotif(ev) {
   updateNotifUI();
 }
 
-async function loadNotif() {
+async function handleIncomingNotif(rows, notifyNew) {
+  if (!rows || !rows.length) return;
+  const prevLast = S.notifLastId || 0;
+  const existing = new Set((S.notifList || []).map((x) => x.id));
+  const fresh = rows.filter((x) => !existing.has(x.id));
+  if (!fresh.length) return;
+  S.notifList = [...fresh.sort((a, b) => b.id - a.id), ...(S.notifList || [])].slice(0, 50);
+  S.notifLastId = Math.max(prevLast, ...fresh.map((x) => x.id || 0));
+  updateNotifUI();
+  if (notifyNew) {
+    if (S.set && S.set.notif) {
+      const last = fresh[0];
+      toast(`${last.judul}: ${last.pesan}`);
+    }
+    await sync();
+    if (!S.notifOpen && !document.querySelector(".ov")) {
+      const ae = document.activeElement;
+      if (!ae || !/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) render();
+    }
+  }
+}
+
+async function loadNotif(notifyNew = false) {
+  if (!S.user) return;
   const r = await api("notif");
   if (!r || !r.ok) return;
-  S.notifList = r.items || [];
-  S.notifLastId = S.notifList.reduce((m, x) => Math.max(m, x.id || 0), 0);
-  updateNotifUI();
+  if (!notifyNew) {
+    S.notifList = r.items || [];
+    S.notifLastId = S.notifList.reduce((m, x) => Math.max(m, x.id || 0), 0);
+    updateNotifUI();
+  } else {
+    const fresh = (r.items || []).filter((x) => (x.id || 0) > (S.notifLastId || 0));
+    await handleIncomingNotif(fresh, true);
+  }
 }
 
 async function openNotif(id) {
@@ -2123,33 +2152,26 @@ function stopNotifStream() {
     notifES.close();
     notifES = null;
   }
+  if (notifPoll) {
+    clearInterval(notifPoll);
+    notifPoll = null;
+  }
 }
 
 function startNotifStream() {
   stopNotifStream();
-  if (!S.user || typeof EventSource === "undefined") return;
+  if (!S.user) return;
+  notifPoll = setInterval(() => {
+    if (S.user) loadNotif(true);
+  }, 5000);
+  if (typeof EventSource === "undefined") return;
   const connect = () => {
     if (!S.user) return;
     notifES = new EventSource("api.php?a=notif_stream&last=" + (S.notifLastId || 0));
     notifES.addEventListener("notif", async (ev) => {
       try {
         const rows = JSON.parse(ev.data || "[]");
-        if (!rows.length) return;
-        const existing = new Set((S.notifList || []).map((x) => x.id));
-        const fresh = rows.filter((x) => !existing.has(x.id));
-        if (!fresh.length) return;
-        S.notifList = [...fresh.slice().reverse(), ...(S.notifList || [])].slice(0, 50);
-        S.notifLastId = Math.max(S.notifLastId || 0, ...fresh.map((x) => x.id || 0));
-        updateNotifUI();
-        if (S.set && S.set.notif) {
-          const last = fresh[fresh.length - 1];
-          toast(`${last.judul}: ${last.pesan}`);
-        }
-        await sync();
-        if (!S.notifOpen && !document.querySelector(".ov")) {
-          const ae = document.activeElement;
-          if (!ae || !/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) render();
-        }
+        await handleIncomingNotif(rows, true);
       } catch (e) {}
     });
     notifES.onerror = () => {
