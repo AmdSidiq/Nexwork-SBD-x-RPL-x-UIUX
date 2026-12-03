@@ -74,21 +74,21 @@ $div = q('SELECT divisi FROM v_karyawan WHERE nip=?', [$nip])->fetchColumn();
 $namaSaya = q('SELECT nama_lengkap FROM karyawan WHERE nip=?', [$nip])->fetchColumn() ?: $nip;
 
 if ($a === 'data') {
-  $emp = q("SELECT nip, nama_lengkap nama, divisi, jabatan, gaji_pokok gaji, tunjangan tunj, IF(status_kepegawaian='nonaktif','nonaktif','aktif') status, tanggal_masuk masuk, no_telepon telp, email, foto FROM v_karyawan ORDER BY nip")->fetchAll();
+  $emp = q("SELECT nip, nama_lengkap nama, divisi, jabatan, gaji_pokok gaji, tunjangan tunj, status_aktif status, tanggal_masuk masuk, no_telepon telp, email, foto FROM v_karyawan ORDER BY nip")->fetchAll();
   foreach ($emp as &$e) {
     $e['gaji'] = (float)$e['gaji']; $e['tunj'] = (float)$e['tunj'];
     if ($role !== 'Admin HR' && $e['nip'] !== $nip) $e['gaji'] = $e['tunj'] = 0;
   } unset($e);
   $sc = $role === 'Admin HR' ? ['1=1', []] : ($role === 'Manajer' ? ['k.divisi=?', [$div]] : ['k.nip=?', [$nip]]);
-  $att = q("SELECT p.nip, p.tanggal tgl, TIME_FORMAT(p.jam_check_in,'%H:%i') `in`, TIME_FORMAT(p.jam_check_out,'%H:%i') `out`, p.status_kehadiran st, p.selfie inFoto, p.lokasi FROM presensi p JOIN v_karyawan k ON k.nip=p.nip WHERE {$sc[0]} ORDER BY p.tanggal DESC", $sc[1])->fetchAll();
+  $att = q("SELECT p.nip, p.tanggal tgl, TIME_FORMAT(p.jam_check_in,'%H:%i') `in`, TIME_FORMAT(p.jam_check_out,'%H:%i') `out`, p.status_kehadiran st, p.selfie inFoto, p.latitude inLat, p.longitude inLng FROM presensi p JOIN v_karyawan k ON k.nip=p.nip WHERE {$sc[0]} ORDER BY p.tanggal DESC", $sc[1])->fetchAll();
   foreach ($att as &$x) {
-    [$la, $lo] = array_pad(explode(',', (string)$x['lokasi']), 2, null);
-    $x['inLat'] = is_numeric($la) ? (float)$la : null; $x['inLng'] = is_numeric($lo) ? (float)$lo : null;
+    $x['inLat'] = $x['inLat'] !== null ? (float)$x['inLat'] : null;
+    $x['inLng'] = $x['inLng'] !== null ? (float)$x['inLng'] : null;
   } unset($x);
   $leave = q("SELECT c.id_pengajuan id, c.nip, c.jenis_pengajuan jenis, c.tanggal_mulai mulai, c.tanggal_selesai selesai, c.alasan, c.status st, c.alasan_penolakan tolak, d.nama_file file FROM cuti_izin c JOIN v_karyawan k ON k.nip=c.nip LEFT JOIN dokumen_pendukung d ON d.id_dokumen=c.id_dokumen WHERE {$sc[0]} ORDER BY c.id_pengajuan DESC", $sc[1])->fetchAll();
   foreach ($leave as &$l) $l['id'] = (int)$l['id']; unset($l);
   $kor = [];
-  $pw = $role === 'Admin HR' ? ['1=1', []] : ["nip=? AND status='Closed'", [$nip]];
+  $pw = $role === 'Admin HR' ? ['1=1', []] : ["nip=? AND status='closed'", [$nip]];
   $pay = q("SELECT nip, periode per, gaji_pokok pokok, tunjangan tunj, potongan pot, adjustment adj, status st FROM penggajian WHERE {$pw[0]} ORDER BY periode DESC", $pw[1])->fetchAll();
   foreach ($pay as &$p) foreach (['pokok', 'tunj', 'pot', 'adj'] as $k) $p[$k] = (float)$p[$k]; unset($p);
   $saldo = [];
@@ -105,7 +105,10 @@ if ($a === 'checkin') {
   $path = simpan_gambar($in['foto'] ?? '', 'selfie_' . $nip);
   $now = date('H:i:s');
   $stIn = $now > '08:15:00' ? 'terlambat' : 'hadir';
-  q('INSERT INTO presensi (nip,tanggal,jam_check_in,lokasi,selfie,status_kehadiran) VALUES (?,?,?,?,?,?)', [$nip, $today, $now, substr($in['lokasi'] ?? '', 0, 100), $path, $stIn]);
+  [$la, $lo] = array_pad(explode(',', (string)($in['lokasi'] ?? '')), 2, null);
+  $lat = is_numeric(trim((string)$la)) ? (float)trim((string)$la) : null;
+  $lng = is_numeric(trim((string)$lo)) ? (float)trim((string)$lo) : null;
+  q('INSERT INTO presensi (nip,tanggal,jam_check_in,latitude,longitude,selfie,status_kehadiran) VALUES (?,?,?,?,?,?,?)', [$nip, $today, $now, $lat, $lng, $path, $stIn]);
   kirim_notif($nip, 'Presensi masuk tercatat', 'Check-in pukul ' . substr($now, 0, 5) . " ($stIn).", 'presensi');
   out(['ok' => true]);
 }
@@ -143,7 +146,7 @@ if ($a === 'ajukan') {
     if (!in_array($ext, ['pdf', 'jpg', 'jpeg', 'png'])) bad('Format file harus PDF, JPG, atau PNG.');
     $f = 'uploads/surat_' . $nip . '_' . time() . '.' . $ext;
     move_uploaded_file($_FILES['file']['tmp_name'], __DIR__ . '/' . $f);
-    q('INSERT INTO dokumen_pendukung (nip,jenis_dokumen,nama_file,format_file,tanggal_file) VALUES (?,?,?,?,?)', [$nip, 'Surat dokter', $f, $ext, $today]);
+    q('INSERT INTO dokumen_pendukung (nip,jenis_dokumen,nama_file) VALUES (?,?,?)', [$nip, 'Surat dokter', $f]);
     $doc = $db->lastInsertId();
   }
   q('INSERT INTO cuti_izin (nip,id_dokumen,jenis_pengajuan,tanggal_mulai,tanggal_selesai,alasan) VALUES (?,?,?,?,?,?)', [$nip, $doc, $j, $m, $s, $_POST['alasan'] ?? '']);
@@ -215,7 +218,7 @@ function get_or_create_jabatan($namaDivisi, $namaJabatan, $gaji = 0, $tunj = 0) 
   }
   $sJab = q('SELECT id_jabatan FROM jabatan WHERE id_divisi=? AND nama_jabatan=?', [$idDiv, $namaJabatan])->fetch();
   if (!$sJab) {
-    q('INSERT INTO jabatan (id_divisi, nama_jabatan, gaji_standar, tunjangan_standar) VALUES (?,?,?,?)', [$idDiv, $namaJabatan, $gaji, $tunj]);
+    q('INSERT INTO jabatan (id_divisi, nama_jabatan) VALUES (?,?)', [$idDiv, $namaJabatan]);
     return (int)$db->lastInsertId();
   }
   return (int)$sJab['id_jabatan'];
@@ -238,10 +241,9 @@ if ($a === 'emp_save') {
     $rawPw = !empty($in['password']) ? $in['password'] : $f[0];
     $db->beginTransaction();
     q('INSERT INTO karyawan (nip,nama_lengkap,id_jabatan,gaji_pokok,tunjangan,email,tanggal_masuk) VALUES (?,?,?,?,?,?,?)', [$n, $f[0], $idJab, $f[3], $f[4], $em, $today]);
-    q('INSERT INTO identitas_karyawan (nip,nik_ktp) VALUES (?,?)', [$n, $n]);
     q('INSERT INTO pengguna (nip,username,password) VALUES (?,?,?)', [$n, $un, password_hash($rawPw, PASSWORD_DEFAULT)]);
     $newUid = $db->lastInsertId();
-    q('INSERT INTO staf_karyawan (id_pengguna,nip,posisi_tugas) VALUES (?,?,?)', [$newUid, $n, $f[2] ?? 'Staff Operasional']);
+    q('INSERT INTO staf_karyawan (id_pengguna,nip,posisi_tugas) VALUES (?,?,?)', [$newUid, $n, $f[2] ?: 'Staff Operasional']);
     q('INSERT INTO saldo_cuti (nip,tahun,jatah_cuti,sisa_cuti) VALUES (?,?,12,12)', [$n, date('Y')]);
     $db->commit();
   } else {
@@ -251,7 +253,7 @@ if ($a === 'emp_save') {
 }
 if ($a === 'emp_off') {
   need('Admin HR');
-  q("UPDATE karyawan SET status_kepegawaian='nonaktif' WHERE nip=?", [$in['nip'] ?? '']);
+  q("UPDATE karyawan SET status_aktif='nonaktif' WHERE nip=?", [$in['nip'] ?? '']);
   q("UPDATE pengguna SET status_akun='terkunci' WHERE nip=?", [$in['nip'] ?? '']);
   out(['ok' => true]);
 }
@@ -266,19 +268,19 @@ if ($a === 'hitung') {
   need('Admin HR');
   $per = $in['per'] ?? '';
   if (!preg_match('/^\d{4}-\d{2}$/', $per)) bad('Periode tidak valid.');
-  if (q("SELECT 1 FROM penggajian WHERE periode=? AND status='Closed'", [$per])->fetch()) bad('Periode ini sudah ditutup.');
+  if (q("SELECT 1 FROM penggajian WHERE periode=? AND status='closed'", [$per])->fetch()) bad('Periode ini sudah ditutup.');
   $db->beginTransaction();
   q('DELETE FROM penggajian WHERE periode=?', [$per]);
-  foreach (q("SELECT nip, gaji_pokok, tunjangan FROM karyawan WHERE status_kepegawaian<>'nonaktif'")->fetchAll() as $e) {
+  foreach (q("SELECT nip, gaji_pokok, tunjangan FROM karyawan WHERE status_aktif='aktif'")->fetchAll() as $e) {
     $late = (int)q("SELECT COUNT(*) FROM presensi WHERE nip=? AND status_kehadiran='terlambat' AND DATE_FORMAT(tanggal,'%Y-%m')=?", [$e['nip'], $per])->fetchColumn();
     $pot = $late * 25000;
-    q('INSERT INTO penggajian (nip,periode,gaji_pokok,tunjangan,potongan,total_gaji) VALUES (?,?,?,?,?,?)', [$e['nip'], $per, $e['gaji_pokok'], $e['tunjangan'], $pot, $e['gaji_pokok'] + $e['tunjangan'] - $pot]);
+    q('INSERT INTO penggajian (nip,periode,gaji_pokok,tunjangan,potongan) VALUES (?,?,?,?,?)', [$e['nip'], $per, $e['gaji_pokok'], $e['tunjangan'], $pot]);
   }
   $db->commit(); out(['ok' => true]);
 }
 if ($a === 'adj') {
   need('Admin HR');
-  q("UPDATE penggajian SET adjustment=?, total_gaji=gaji_pokok+tunjangan-potongan+? WHERE nip=? AND periode=? AND status<>'Closed'", [$in['adj'] ?? 0, $in['adj'] ?? 0, $in['nip'] ?? '', $in['per'] ?? '']);
+  q("UPDATE penggajian SET adjustment=? WHERE nip=? AND periode=? AND status<>'closed'", [$in['adj'] ?? 0, $in['nip'] ?? '', $in['per'] ?? '']);
   out(['ok' => true]);
 }
 if ($a === 'closing') {
@@ -286,9 +288,9 @@ if ($a === 'closing') {
   $per = trim($in['per'] ?? '');
   if (!preg_match('/^\d{4}-\d{2}$/', $per)) bad('Periode tidak valid.');
   $db->beginTransaction();
-  q("UPDATE penggajian SET status='Closed' WHERE periode=?", [$per]);
+  q("UPDATE penggajian SET status='closed' WHERE periode=?", [$per]);
   foreach (q('SELECT id_penggajian, nip FROM penggajian WHERE periode=? AND id_penggajian NOT IN (SELECT id_penggajian FROM slip_gaji)', [$per])->fetchAll() as $r)
-    q('INSERT INTO slip_gaji (id_penggajian,periode,tanggal_dibuat,file_pdf) VALUES (?,?,?,?)', [$r['id_penggajian'], $per, $today, "slip/{$r['nip']}_$per.pdf"]);
+    q('INSERT INTO slip_gaji (id_penggajian,tanggal_dibuat,file_pdf) VALUES (?,?,?)', [$r['id_penggajian'], $today, "slip/{$r['nip']}_$per.pdf"]);
   $db->commit();
   foreach (q('SELECT DISTINCT nip FROM penggajian WHERE periode=?', [$per])->fetchAll() as $r) {
     kirim_notif($r['nip'], 'Slip gaji tersedia', "Slip gaji periode $per telah diterbitkan.", 'slip');
