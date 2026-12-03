@@ -85,7 +85,7 @@ if ($a === 'data') {
     [$la, $lo] = array_pad(explode(',', (string)$x['lokasi']), 2, null);
     $x['inLat'] = is_numeric($la) ? (float)$la : null; $x['inLng'] = is_numeric($lo) ? (float)$lo : null;
   } unset($x);
-  $leave = q("SELECT c.id_pengajuan id, c.nip, c.jenis_pengajuan jenis, c.tanggal_mulai mulai, c.tanggal_selesai selesai, c.alasan, c.status st, c.alasan_penolakan tolak, d.nama_file file FROM cuti_izin c JOIN v_karyawan k ON k.nip=c.nip LEFT JOIN dokumen_pendukung d ON d.id_dokumen=c.id_dokumen WHERE {$sc[0]} ORDER BY c.id_pengajuan DESC", $sc[1])->fetchAll();
+  $leave = q("SELECT c.id_pengajuan id, c.nip, c.jenis_pengajuan jenis, c.tanggal_mulai mulai, c.tanggal_selesai selesai, c.alasan, c.status st, c.alasan_penolakan tolak, d.nama_file file FROM cuti_izin c JOIN v_karyawan k ON k.nip=c.nip LEFT JOIN dokumen_pendukung d ON d.id_pengajuan=c.id_pengajuan WHERE {$sc[0]} ORDER BY c.id_pengajuan DESC", $sc[1])->fetchAll();
   foreach ($leave as &$l) $l['id'] = (int)$l['id']; unset($l);
   $kor = [];
   $pw = $role === 'Admin HR' ? ['1=1', []] : ["nip=? AND status='Closed'", [$nip]];
@@ -104,8 +104,9 @@ if ($a === 'checkin') {
   if (q('SELECT 1 FROM presensi WHERE nip=? AND tanggal=?', [$nip, $today])->fetch()) bad('Anda sudah check-in hari ini.');
   $path = simpan_gambar($in['foto'] ?? '', 'selfie_' . $nip);
   $now = date('H:i:s');
-  $stIn = $now > '08:15:00' ? 'terlambat' : 'hadir';
-  q('INSERT INTO presensi (nip,tanggal,jam_check_in,lokasi,selfie,status_kehadiran) VALUES (?,?,?,?,?,?)', [$nip, $today, $now, substr($in['lokasi'] ?? '', 0, 100), $path, $stIn]);
+  $batas = q('SELECT batas_terlambat FROM jam_kerja WHERE id_jam_kerja=1')->fetchColumn() ?: '08:15:00';
+  $stIn = $now > $batas ? 'terlambat' : 'hadir';
+  q('INSERT INTO presensi (nip,id_jam_kerja,tanggal,jam_check_in,lokasi,selfie,status_kehadiran) VALUES (?,1,?,?,?,?,?)', [$nip, $today, $now, substr($in['lokasi'] ?? '', 0, 50), $path, $stIn]);
   kirim_notif($nip, 'Presensi masuk tercatat', 'Check-in pukul ' . substr($now, 0, 5) . " ($stIn).", 'presensi');
   out(['ok' => true]);
 }
@@ -136,17 +137,20 @@ if ($a === 'ajukan') {
     $sisa = (int)q('SELECT sisa_cuti FROM saldo_cuti WHERE nip=? AND tahun=?', [$nip, date('Y')])->fetchColumn();
     if ($d > $sisa) bad('Saldo cuti tidak mencukupi.');
   }
-  $doc = null;
+  $f = null;
+  $ext = null;
   if ($j === 'Izin Sakit') {
     if (empty($_FILES['file']['name'])) bad('Unggah surat keterangan dokter.');
     $ext = strtolower(pathinfo($_FILES['file']['name'], PATHINFO_EXTENSION));
     if (!in_array($ext, ['pdf', 'jpg', 'jpeg', 'png'])) bad('Format file harus PDF, JPG, atau PNG.');
     $f = 'uploads/surat_' . $nip . '_' . time() . '.' . $ext;
     move_uploaded_file($_FILES['file']['tmp_name'], __DIR__ . '/' . $f);
-    q('INSERT INTO dokumen_pendukung (nip,jenis_dokumen,nama_file,format_file,tanggal_file) VALUES (?,?,?,?,?)', [$nip, 'Surat dokter', $f, $ext, $today]);
-    $doc = $db->lastInsertId();
   }
-  q('INSERT INTO cuti_izin (nip,id_dokumen,jenis_pengajuan,tanggal_mulai,tanggal_selesai,alasan) VALUES (?,?,?,?,?,?)', [$nip, $doc, $j, $m, $s, $_POST['alasan'] ?? '']);
+  q('INSERT INTO cuti_izin (nip,jenis_pengajuan,tanggal_mulai,tanggal_selesai,alasan) VALUES (?,?,?,?,?)', [$nip, $j, $m, $s, $_POST['alasan'] ?? '']);
+  if ($f) {
+    $idPengajuan = $db->lastInsertId();
+    q('INSERT INTO dokumen_pendukung (id_pengajuan,jenis_dokumen,nama_file,format_file,tanggal_file) VALUES (?,?,?,?,?)', [$idPengajuan, 'Surat Dokter', $f, $ext, $today]);
+  }
   notif_manajer_div($div, $nip, "Pengajuan $j baru", "$namaSaya mengajukan $j ($m s.d. $s).", 'appr');
   out(['ok' => true]);
 }
@@ -167,9 +171,9 @@ if ($a === 'putus') {
   $db->beginTransaction();
   if (!empty($in['ok'])) {
     if ($l['jenis_pengajuan'] === 'Cuti') q('UPDATE saldo_cuti SET sisa_cuti=sisa_cuti+? WHERE nip=? AND tahun=?', [$bt ? $d : -$d, $l['nip'], date('Y')]);
-    q('UPDATE cuti_izin SET status=? WHERE id_pengajuan=?', [$bt ? 'dibatalkan' : 'disetujui', $l['id_pengajuan']]);
+    q('UPDATE cuti_izin SET status=?, disetujui_oleh=?, diproses_pada=NOW() WHERE id_pengajuan=?', [$bt ? 'dibatalkan' : 'disetujui', $U['id'], $l['id_pengajuan']]);
   } else {
-    q('UPDATE cuti_izin SET status=?, alasan_penolakan=? WHERE id_pengajuan=?', [$bt ? 'disetujui' : 'ditolak', substr($in['alasan'] ?? '', 0, 255), $l['id_pengajuan']]);
+    q('UPDATE cuti_izin SET status=?, alasan_penolakan=?, disetujui_oleh=?, diproses_pada=NOW() WHERE id_pengajuan=?', [$bt ? 'disetujui' : 'ditolak', substr($in['alasan'] ?? '', 0, 255), $U['id'], $l['id_pengajuan']]);
   }
   $db->commit();
   if (!empty($in['ok'])) {
@@ -237,11 +241,8 @@ if ($a === 'emp_save') {
     if (q('SELECT 1 FROM pengguna WHERE username=?', [$un])->fetch()) bad('Nama pengguna sudah dipakai.');
     $rawPw = !empty($in['password']) ? $in['password'] : $f[0];
     $db->beginTransaction();
-    q('INSERT INTO karyawan (nip,nama_lengkap,id_jabatan,gaji_pokok,tunjangan,email,tanggal_masuk) VALUES (?,?,?,?,?,?,?)', [$n, $f[0], $idJab, $f[3], $f[4], $em, $today]);
-    q('INSERT INTO identitas_karyawan (nip,nik_ktp) VALUES (?,?)', [$n, $n]);
+    q('INSERT INTO karyawan (nip,nik,nama_lengkap,id_jabatan,gaji_pokok,tunjangan,email,tanggal_masuk) VALUES (?,?,?,?,?,?,?,?)', [$n, $n, $f[0], $idJab, $f[3], $f[4], $em, $today]);
     q('INSERT INTO pengguna (nip,username,password) VALUES (?,?,?)', [$n, $un, password_hash($rawPw, PASSWORD_DEFAULT)]);
-    $newUid = $db->lastInsertId();
-    q('INSERT INTO staf_karyawan (id_pengguna,nip,posisi_tugas) VALUES (?,?,?)', [$newUid, $n, $f[2] ?? 'Staff Operasional']);
     q('INSERT INTO saldo_cuti (nip,tahun,jatah_cuti,sisa_cuti) VALUES (?,?,12,12)', [$n, date('Y')]);
     $db->commit();
   } else {
@@ -288,7 +289,7 @@ if ($a === 'closing') {
   $db->beginTransaction();
   q("UPDATE penggajian SET status='Closed' WHERE periode=?", [$per]);
   foreach (q('SELECT id_penggajian, nip FROM penggajian WHERE periode=? AND id_penggajian NOT IN (SELECT id_penggajian FROM slip_gaji)', [$per])->fetchAll() as $r)
-    q('INSERT INTO slip_gaji (id_penggajian,periode,tanggal_dibuat,file_pdf) VALUES (?,?,?,?)', [$r['id_penggajian'], $per, $today, "slip/{$r['nip']}_$per.pdf"]);
+    q('INSERT INTO slip_gaji (id_penggajian,tanggal_dibuat,file_pdf) VALUES (?,?,?)', [$r['id_penggajian'], $today, "slip/{$r['nip']}_$per.pdf"]);
   $db->commit();
   foreach (q('SELECT DISTINCT nip FROM penggajian WHERE periode=?', [$per])->fetchAll() as $r) {
     kirim_notif($r['nip'], 'Slip gaji tersedia', "Slip gaji periode $per telah diterbitkan.", 'slip');
