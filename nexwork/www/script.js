@@ -1269,7 +1269,10 @@ const api = async (a, b, f) => {
 };
 async function sync() {
   const j = await api("data");
-  if (!j.ok) return false;
+  if (!j.ok) {
+    S.lastErr = j.pesan || "Gagal memuat data.";
+    return false;
+  }
   Object.assign(D, j.d);
   S.user = j.user;
   return true;
@@ -1321,7 +1324,7 @@ async function login() {
     password: $("#lp").value,
   });
   if (!j.ok) return e(j.pesan);
-  await sync();
+  if (!(await sync())) return e(S.lastErr || "Gagal memuat data dari server.");
   await loadNotif();
   startNotifStream();
   S.page = "home";
