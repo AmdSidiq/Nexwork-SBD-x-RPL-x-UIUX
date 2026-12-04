@@ -23,23 +23,28 @@ $in = json_decode(file_get_contents('php://input'), true) ?: [];
 
 if ($a === 'login') {
   $ident = trim($in['nip'] ?? $in['username'] ?? '');
-  $u = q('SELECT p.* FROM v_pengguna p LEFT JOIN karyawan k ON k.`karyawan.nip`=p.nip WHERE p.nip=? OR p.username=? OR LOWER(k.`karyawan.email`)=?', [$ident, $ident, strtolower($ident)])->fetch();
+  $u = q('SELECT p.*, p.peran AS role FROM pengguna p LEFT JOIN karyawan k ON k.nip=p.nip WHERE p.nip=? OR p.username=? OR LOWER(k.email)=?', [$ident, $ident, strtolower($ident)])->fetch();
   if (!$u) bad('NIP atau password salah.');
   if ($u['status_akun'] === 'terkunci') bad('Akun terkunci. Hubungi Admin HR untuk membuka kunci.');
   $pwd = $in['password'] ?? '';
-  $emp = q('SELECT `karyawan.nama_lengkap` AS nama_lengkap FROM karyawan WHERE `karyawan.nip`=?', [$u['nip']])->fetch();
+  $emp = q('SELECT nama_lengkap FROM karyawan WHERE nip=?', [$u['nip']])->fetch();
   $valid = password_verify($pwd, $u['password']) || ($emp && ($pwd === $emp['nama_lengkap'] || strtolower($pwd) === strtolower($emp['nama_lengkap']))) || ($pwd === $u['nip']) || ($pwd === $u['username']) || ($pwd === $u['username'] . '123');
   if (!$valid) {
     $n = $u['percobaan_gagal'] + 1;
-    q('UPDATE pengguna SET `pengguna.percobaan_gagal`=?, `pengguna.status_akun`=? WHERE `pengguna.id_pengguna`=?', [$n, $n >= 5 ? 'terkunci' : 'aktif', $u['id_pengguna']]);
+    q('UPDATE pengguna SET percobaan_gagal=?, status_akun=? WHERE id_pengguna=?', [$n, $n >= 5 ? 'terkunci' : 'aktif', $u['id_pengguna']]);
     bad($n >= 5 ? 'Akun terkunci setelah 5 kali gagal login.' : "Password salah. Percobaan $n dari 5.");
   }
-  q('UPDATE pengguna SET `pengguna.percobaan_gagal`=0 WHERE `pengguna.id_pengguna`=?', [$u['id_pengguna']]);
+  q('UPDATE pengguna SET percobaan_gagal=0 WHERE id_pengguna=?', [$u['id_pengguna']]);
+  q("INSERT INTO log_aktivitas (id_pengguna, jenis_aktivitas) VALUES (?, 'login')", [$u['id_pengguna']]);
   session_regenerate_id(true);
   $_SESSION['u'] = ['id' => $u['id_pengguna'], 'u' => $u['username'], 'role' => $u['role'], 'nip' => $u['nip']];
   out(['ok' => true]);
 }
-if ($a === 'logout') { session_destroy(); out(['ok' => true]); }
+if ($a === 'logout') {
+  if (!empty($_SESSION['u']['id'])) q("INSERT INTO log_aktivitas (id_pengguna, jenis_aktivitas) VALUES (?, 'logout')", [$_SESSION['u']['id']]);
+  session_destroy();
+  out(['ok' => true]);
+}
 if (empty($_SESSION['u'])) out(['ok' => false, 'pesan' => 'Belum login.'], 401);
 $U = $_SESSION['u']; $role = $U['role']; $nip = $U['nip']; $today = date('Y-m-d');
 function need($r) { global $role; if ($role !== $r) out(['ok' => false, 'pesan' => 'Anda tidak punya akses.'], 403); }
@@ -48,59 +53,59 @@ function has_table($t) {
   if (!isset($c[$t])) $c[$t] = (bool)q('SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?', [$t])->fetchColumn();
   return $c[$t];
 }
+$tblSaldo = has_table('jatah_cuti') ? 'jatah_cuti' : 'saldo_cuti';
 function kirim_notif($toNip, $judul, $pesan, $targetPage = 'home', $targetTab = null) {
   if (!$toNip) return;
-  q('INSERT INTO notifikasi (`notifikasi.nip`, `notifikasi.judul`, `notifikasi.pesan`, `notifikasi.target_page`, `notifikasi.target_tab`) VALUES (?,?,?,?,?)', [$toNip, substr($judul, 0, 100), substr($pesan, 0, 255), $targetPage, $targetTab]);
+  q('INSERT INTO notifikasi (nip, judul, pesan, target_page, target_tab) VALUES (?,?,?,?,?)', [$toNip, substr($judul, 0, 100), substr($pesan, 0, 255), $targetPage, $targetTab]);
 }
 function notif_manajer_div($divisi, $excludeNip, $judul, $pesan, $targetPage = 'appr', $targetTab = null) {
-  foreach (q("SELECT p.nip FROM v_pengguna p JOIN v_karyawan k ON k.nip=p.nip WHERE p.role='Manajer' AND k.divisi=? AND p.nip<>?", [$divisi, $excludeNip])->fetchAll() as $m) {
+  foreach (q("SELECT p.nip FROM pengguna p JOIN v_karyawan k ON k.nip=p.nip WHERE p.peran='Manajer' AND k.divisi=? AND p.nip<>?", [$divisi, $excludeNip])->fetchAll() as $m) {
     kirim_notif($m['nip'], $judul, $pesan, $targetPage, $targetTab);
   }
 }
 $div = q('SELECT divisi FROM v_karyawan WHERE nip=?', [$nip])->fetchColumn();
-$namaSaya = q('SELECT `karyawan.nama_lengkap` FROM karyawan WHERE `karyawan.nip`=?', [$nip])->fetchColumn() ?: $nip;
+$namaSaya = q('SELECT nama_lengkap FROM karyawan WHERE nip=?', [$nip])->fetchColumn() ?: $nip;
 
 if ($a === 'data') {
-  $emp = q("SELECT nip, nama_lengkap nama, divisi, jabatan, gaji_pokok gaji, tunjangan tunj, IF(status_kepegawaian='nonaktif','nonaktif','aktif') status, tanggal_masuk masuk, no_telepon telp, email, foto FROM v_karyawan ORDER BY nip")->fetchAll();
+  $emp = q("SELECT nip, nama_lengkap nama, divisi, jabatan, gaji_pokok gaji, tunjangan tunj, status_aktif status, tanggal_masuk masuk, no_telepon telp, email, foto FROM v_karyawan ORDER BY nip")->fetchAll();
   foreach ($emp as &$e) {
     $e['gaji'] = (float)$e['gaji']; $e['tunj'] = (float)$e['tunj'];
     if ($role !== 'Admin HR' && $e['nip'] !== $nip) $e['gaji'] = $e['tunj'] = 0;
   } unset($e);
   $sc = $role === 'Admin HR' ? ['1=1', []] : ($role === 'Manajer' ? ['k.divisi=?', [$div]] : ['k.nip=?', [$nip]]);
-  $att = q("SELECT p.`presensi.nip` nip, p.`presensi.tanggal` tgl, TIME_FORMAT(p.`presensi.jam_check_in`,'%H:%i') `in`, TIME_FORMAT(p.`presensi.jam_check_out`,'%H:%i') `out`, p.`presensi.status_kehadiran` st, p.`presensi.selfie` inFoto, p.`presensi.lokasi` lokasi FROM presensi p JOIN v_karyawan k ON k.nip=p.`presensi.nip` WHERE {$sc[0]} ORDER BY p.`presensi.tanggal` DESC", $sc[1])->fetchAll();
+  $att = q("SELECT p.nip, p.tanggal tgl, TIME_FORMAT(p.jam_check_in,'%H:%i') `in`, TIME_FORMAT(p.jam_check_out,'%H:%i') `out`, p.status_kehadiran st, p.selfie inFoto FROM presensi p JOIN v_karyawan k ON k.nip=p.nip WHERE {$sc[0]} ORDER BY p.tanggal DESC", $sc[1])->fetchAll();
   foreach ($att as &$x) {
-    [$la, $lo] = array_pad(explode(',', (string)$x['lokasi']), 2, null);
-    $x['inLat'] = is_numeric($la) ? (float)$la : null; $x['inLng'] = is_numeric($lo) ? (float)$lo : null;
+    $x['inLat'] = null; $x['inLng'] = null;
   } unset($x);
-  $leave = q("SELECT c.`cuti_izin.id_pengajuan` id, c.`cuti_izin.nip` nip, c.`cuti_izin.jenis_pengajuan` jenis, c.`cuti_izin.tanggal_mulai` mulai, c.`cuti_izin.tanggal_selesai` selesai, c.`cuti_izin.alasan` alasan, c.`cuti_izin.status` st, c.`cuti_izin.alasan_penolakan` tolak, d.`dokumen_pendukung.nama_file` file FROM cuti_izin c JOIN v_karyawan k ON k.nip=c.`cuti_izin.nip` LEFT JOIN dokumen_pendukung d ON d.`dokumen_pendukung.id_pengajuan`=c.`cuti_izin.id_pengajuan` WHERE {$sc[0]} ORDER BY c.`cuti_izin.id_pengajuan` DESC", $sc[1])->fetchAll();
+  $leave = q("SELECT c.id_pengajuan id, c.nip, c.jenis_pengajuan jenis, c.tanggal_mulai mulai, c.tanggal_selesai selesai, c.alasan, c.status st, c.alasan_penolakan tolak, d.nama_file file FROM cuti_izin c JOIN v_karyawan k ON k.nip=c.nip LEFT JOIN dokumen_pendukung d ON d.id_pengajuan=c.id_pengajuan WHERE {$sc[0]} ORDER BY c.id_pengajuan DESC", $sc[1])->fetchAll();
   foreach ($leave as &$l) $l['id'] = (int)$l['id']; unset($l);
   $kor = [];
-  $pw = $role === 'Admin HR' ? ['1=1', []] : ["`penggajian.nip`=? AND `penggajian.status`='Closed'", [$nip]];
-  $pay = q("SELECT `penggajian.nip` nip, `penggajian.periode` per, `penggajian.gaji_pokok` pokok, `penggajian.tunjangan` tunj, `penggajian.potongan` pot, `penggajian.adjustment` adj, `penggajian.status` st FROM penggajian WHERE {$pw[0]} ORDER BY `penggajian.periode` DESC", $pw[1])->fetchAll();
+  $pw = $role === 'Admin HR' ? ['1=1', []] : ["nip=? AND status='closed'", [$nip]];
+  $pay = q("SELECT nip, periode per, gaji_pokok pokok, tunjangan tunj, potongan pot, adjustment adj, status st FROM penggajian WHERE {$pw[0]} ORDER BY periode DESC", $pw[1])->fetchAll();
   foreach ($pay as &$p) foreach (['pokok', 'tunj', 'pot', 'adj'] as $k) $p[$k] = (float)$p[$k]; unset($p);
   $saldo = [];
-  $sq = $role === 'Admin HR' ? q('SELECT `saldo_cuti.nip` nip, `saldo_cuti.sisa_cuti` sisa_cuti FROM saldo_cuti WHERE `saldo_cuti.tahun`=?', [date('Y')]) : q('SELECT `saldo_cuti.nip` nip, `saldo_cuti.sisa_cuti` sisa_cuti FROM saldo_cuti WHERE `saldo_cuti.tahun`=? AND `saldo_cuti.nip`=?', [date('Y'), $nip]);
+  $sq = $role === 'Admin HR' ? q("SELECT nip, sisa_cuti FROM $tblSaldo WHERE tahun=?", [date('Y')]) : q("SELECT nip, sisa_cuti FROM $tblSaldo WHERE tahun=? AND nip=?", [date('Y'), $nip]);
   foreach ($sq->fetchAll() as $r) $saldo[$r['nip']] = (int)$r['sisa_cuti'];
   $users = [];
-  if ($role === 'Admin HR') foreach (q("SELECT username u, nip, role, (status_akun='terkunci') locked FROM v_pengguna")->fetchAll() as $r) { $r['lock'] = (bool)$r['locked']; unset($r['locked']); $users[] = $r; }
+  if ($role === 'Admin HR') foreach (q("SELECT username u, nip, peran role, (status_akun='terkunci') locked FROM pengguna")->fetchAll() as $r) { $r['lock'] = (bool)$r['locked']; unset($r['locked']); $users[] = $r; }
   out(['ok' => true, 'user' => ['u' => $U['u'], 'role' => $role, 'nip' => $nip], 'd' => compact('emp', 'att', 'leave', 'kor', 'pay', 'saldo', 'users')]);
 }
 
 if ($a === 'checkin') {
   if ($role !== 'Karyawan') bad('Hanya Karyawan yang dapat melakukan check-in.');
-  if (q('SELECT 1 FROM presensi WHERE `presensi.nip`=? AND `presensi.tanggal`=?', [$nip, $today])->fetch()) bad('Anda sudah check-in hari ini.');
+  if (q('SELECT 1 FROM presensi WHERE nip=? AND tanggal=?', [$nip, $today])->fetch()) bad('Anda sudah check-in hari ini.');
   $path = simpan_gambar($in['foto'] ?? '', 'selfie_' . $nip);
   $now = date('H:i:s');
-  $batas = has_table('jam_kerja') ? (q('SELECT `jam_kerja.batas_terlambat` FROM jam_kerja WHERE `jam_kerja.id_jam_kerja`=1')->fetchColumn() ?: '08:15:00') : '08:15:00';
+  $batas = has_table('jam_kerja') ? (q('SELECT batas_terlambat FROM jam_kerja WHERE id_jam_kerja=1')->fetchColumn() ?: '08:15:00') : '08:15:00';
   $stIn = $now > $batas ? 'terlambat' : 'hadir';
-  q('INSERT INTO presensi (`presensi.nip`,`presensi.id_jam_kerja`,`presensi.tanggal`,`presensi.jam_check_in`,`presensi.lokasi`,`presensi.selfie`,`presensi.status_kehadiran`) VALUES (?,1,?,?,?,?,?)', [$nip, $today, $now, substr($in['lokasi'] ?? '', 0, 50), $path, $stIn]);
+  q('INSERT INTO presensi (nip,id_jam_kerja,tanggal,jam_check_in,selfie,status_kehadiran) VALUES (?,1,?,?,?,?)', [$nip, $today, $now, $path, $stIn]);
   kirim_notif($nip, 'Presensi masuk tercatat', 'Check-in pukul ' . substr($now, 0, 5) . " ($stIn).", 'presensi');
   out(['ok' => true]);
 }
 if ($a === 'checkout') {
   if ($role !== 'Karyawan') bad('Hanya Karyawan yang dapat melakukan check-out.');
   $outTime = date('H:i:s');
-  $n = q('UPDATE presensi SET `presensi.jam_check_out`=? WHERE `presensi.nip`=? AND `presensi.tanggal`=? AND `presensi.jam_check_out` IS NULL', [$outTime, $nip, $today])->rowCount();
+  $n = q('UPDATE presensi SET jam_check_out=? WHERE nip=? AND tanggal=? AND jam_check_out IS NULL', [$outTime, $nip, $today])->rowCount();
   if ($n) kirim_notif($nip, 'Presensi keluar tercatat', 'Check-out pukul ' . substr($outTime, 0, 5) . '.', 'presensi');
   $n ? out(['ok' => true]) : bad('Belum check-in atau sudah check-out.');
 }
@@ -111,7 +116,7 @@ if ($a === 'ajukan') {
   $d = (strtotime($s) - strtotime($m)) / 86400 + 1;
   if (!$m || $d < 1) bad('Tanggal tidak valid.');
   if ($j === 'Cuti') {
-    $sisa = (int)q('SELECT `saldo_cuti.sisa_cuti` FROM saldo_cuti WHERE `saldo_cuti.nip`=? AND `saldo_cuti.tahun`=?', [$nip, date('Y')])->fetchColumn();
+    $sisa = (int)q("SELECT sisa_cuti FROM $tblSaldo WHERE nip=? AND tahun=?", [$nip, date('Y')])->fetchColumn();
     if ($d > $sisa) bad('Saldo cuti tidak mencukupi.');
   }
   $f = null;
@@ -123,23 +128,23 @@ if ($a === 'ajukan') {
     $f = 'uploads/surat_' . $nip . '_' . time() . '.' . $ext;
     move_uploaded_file($_FILES['file']['tmp_name'], __DIR__ . '/' . $f);
   }
-  q('INSERT INTO cuti_izin (`cuti_izin.nip`,`cuti_izin.jenis_pengajuan`,`cuti_izin.tanggal_mulai`,`cuti_izin.tanggal_selesai`,`cuti_izin.alasan`) VALUES (?,?,?,?,?)', [$nip, $j, $m, $s, $_POST['alasan'] ?? '']);
+  q('INSERT INTO cuti_izin (nip,jenis_pengajuan,tanggal_mulai,tanggal_selesai,alasan) VALUES (?,?,?,?,?)', [$nip, $j, $m, $s, $_POST['alasan'] ?? '']);
   if ($f) {
     $idPengajuan = $db->lastInsertId();
-    q('INSERT INTO dokumen_pendukung (`dokumen_pendukung.id_pengajuan`,`dokumen_pendukung.jenis_dokumen`,`dokumen_pendukung.nama_file`,`dokumen_pendukung.format_file`,`dokumen_pendukung.tanggal_file`) VALUES (?,?,?,?,?)', [$idPengajuan, 'Surat Dokter', $f, $ext, $today]);
+    q('INSERT INTO dokumen_pendukung (id_pengajuan,jenis_dokumen,nama_file,format_file,tanggal_file) VALUES (?,?,?,?,?)', [$idPengajuan, 'Surat Dokter', $f, $ext, $today]);
   }
   notif_manajer_div($div, $nip, "Pengajuan $j baru", "$namaSaya mengajukan $j ($m s.d. $s).", 'appr');
   out(['ok' => true]);
 }
 if ($a === 'batal') {
   if ($role !== 'Karyawan') bad('Hanya Karyawan yang dapat membatalkan pengajuan cuti.');
-  $n = q("UPDATE cuti_izin SET `cuti_izin.status`='menunggu pembatalan' WHERE `cuti_izin.id_pengajuan`=? AND `cuti_izin.nip`=? AND `cuti_izin.status`='disetujui'", [$in['id'] ?? 0, $nip])->rowCount();
+  $n = q("UPDATE cuti_izin SET status='menunggu pembatalan' WHERE id_pengajuan=? AND nip=? AND status='disetujui'", [$in['id'] ?? 0, $nip])->rowCount();
   if ($n) notif_manajer_div($div, $nip, 'Permintaan pembatalan cuti', "$namaSaya mengajukan pembatalan cuti.", 'appr');
   $n ? out(['ok' => true]) : bad('Pengajuan tidak dapat dibatalkan.');
 }
 if ($a === 'putus') {
   need('Manajer');
-  $l = q('SELECT c.`cuti_izin.id_pengajuan` id_pengajuan, c.`cuti_izin.nip` nip, c.`cuti_izin.jenis_pengajuan` jenis_pengajuan, c.`cuti_izin.tanggal_mulai` tanggal_mulai, c.`cuti_izin.tanggal_selesai` tanggal_selesai, c.`cuti_izin.status` status, k.divisi FROM cuti_izin c JOIN v_karyawan k ON k.nip=c.`cuti_izin.nip` WHERE c.`cuti_izin.id_pengajuan`=?', [$in['id'] ?? 0])->fetch();
+  $l = q('SELECT c.*, k.divisi FROM cuti_izin c JOIN v_karyawan k ON k.nip=c.nip WHERE c.id_pengajuan=?', [$in['id'] ?? 0])->fetch();
   if (!$l) bad('Data tidak ditemukan.');
   $bt = $l['status'] === 'menunggu pembatalan';
   if (!$bt && $l['status'] !== 'menunggu') bad('Pengajuan sudah diproses.');
@@ -147,10 +152,10 @@ if ($a === 'putus') {
   $d = (strtotime($l['tanggal_selesai']) - strtotime($l['tanggal_mulai'])) / 86400 + 1;
   $db->beginTransaction();
   if (!empty($in['ok'])) {
-    if ($l['jenis_pengajuan'] === 'Cuti') q('UPDATE saldo_cuti SET `saldo_cuti.sisa_cuti`=`saldo_cuti.sisa_cuti`+? WHERE `saldo_cuti.nip`=? AND `saldo_cuti.tahun`=?', [$bt ? $d : -$d, $l['nip'], date('Y')]);
-    q('UPDATE cuti_izin SET `cuti_izin.status`=?, `cuti_izin.disetujui_oleh`=?, `cuti_izin.diproses_pada`=NOW() WHERE `cuti_izin.id_pengajuan`=?', [$bt ? 'dibatalkan' : 'disetujui', $U['id'], $l['id_pengajuan']]);
+    if ($l['jenis_pengajuan'] === 'Cuti') q("UPDATE $tblSaldo SET sisa_cuti=sisa_cuti+? WHERE nip=? AND tahun=?", [$bt ? $d : -$d, $l['nip'], date('Y')]);
+    q('UPDATE cuti_izin SET status=?, diproses_oleh=?, diproses_pada=NOW() WHERE id_pengajuan=?', [$bt ? 'dibatalkan' : 'disetujui', $U['id'], $l['id_pengajuan']]);
   } else {
-    q('UPDATE cuti_izin SET `cuti_izin.status`=?, `cuti_izin.alasan_penolakan`=?, `cuti_izin.disetujui_oleh`=?, `cuti_izin.diproses_pada`=NOW() WHERE `cuti_izin.id_pengajuan`=?', [$bt ? 'disetujui' : 'ditolak', substr($in['alasan'] ?? '', 0, 255), $U['id'], $l['id_pengajuan']]);
+    q('UPDATE cuti_izin SET status=?, alasan_penolakan=?, diproses_oleh=?, diproses_pada=NOW() WHERE id_pengajuan=?', [$bt ? 'disetujui' : 'ditolak', substr($in['alasan'] ?? '', 0, 255), $U['id'], $l['id_pengajuan']]);
   }
   $db->commit();
   if (!empty($in['ok'])) {
@@ -163,16 +168,16 @@ if ($a === 'putus') {
 }
 function get_or_create_jabatan($namaDivisi, $namaJabatan, $gaji = 0, $tunj = 0) {
   global $db;
-  $sDiv = q('SELECT `divisi.id_divisi` AS id_divisi FROM divisi WHERE `divisi.nama_divisi`=?', [$namaDivisi])->fetch();
+  $sDiv = q('SELECT id_divisi FROM divisi WHERE nama_divisi=?', [$namaDivisi])->fetch();
   if (!$sDiv) {
-    q('INSERT INTO divisi (`divisi.nama_divisi`) VALUES (?)', [$namaDivisi]);
+    q('INSERT INTO divisi (nama_divisi) VALUES (?)', [$namaDivisi]);
     $idDiv = $db->lastInsertId();
   } else {
     $idDiv = $sDiv['id_divisi'];
   }
-  $sJab = q('SELECT `jabatan.id_jabatan` AS id_jabatan FROM jabatan WHERE `jabatan.id_divisi`=? AND `jabatan.nama_jabatan`=?', [$idDiv, $namaJabatan])->fetch();
+  $sJab = q('SELECT id_jabatan FROM jabatan WHERE id_divisi=? AND nama_jabatan=?', [$idDiv, $namaJabatan])->fetch();
   if (!$sJab) {
-    q('INSERT INTO jabatan (`jabatan.id_divisi`, `jabatan.nama_jabatan`, `jabatan.gaji_standar`, `jabatan.tunjangan_standar`) VALUES (?,?,?,?)', [$idDiv, $namaJabatan, $gaji, $tunj]);
+    q('INSERT INTO jabatan (id_divisi, nama_jabatan, gaji_standar, tunjangan_standar) VALUES (?,?,?,?)', [$idDiv, $namaJabatan, $gaji, $tunj]);
     return (int)$db->lastInsertId();
   }
   return (int)$sJab['id_jabatan'];
@@ -183,36 +188,36 @@ if ($a === 'emp_save') {
   if (!$f[0] || !$f[1]) bad('Nama dan divisi wajib diisi.');
   $em = strtolower(trim($in['email'] ?? '')) ?: null;
   if ($em && !filter_var($em, FILTER_VALIDATE_EMAIL)) bad('Format email tidak valid.');
-  if ($em && q('SELECT 1 FROM karyawan WHERE `karyawan.email`=? AND `karyawan.nip`<>?', [$em, $in['nip'] ?? ''])->fetch()) bad('Email sudah dipakai karyawan lain.');
+  if ($em && q('SELECT 1 FROM karyawan WHERE email=? AND nip<>?', [$em, $in['nip'] ?? ''])->fetch()) bad('Email sudah dipakai karyawan lain.');
   $idJab = get_or_create_jabatan($f[1], $f[2] ?: 'Staff Operasional', $f[3], $f[4]);
   if (!empty($in['baru'])) {
     $n = trim($in['nip'] ?? '');
-    if (!$n || q('SELECT 1 FROM karyawan WHERE `karyawan.nip`=?', [$n])->fetch()) bad('NIP kosong atau sudah terdaftar.');
+    if (!$n || q('SELECT 1 FROM karyawan WHERE nip=?', [$n])->fetch()) bad('NIP kosong atau sudah terdaftar.');
     $un = trim($in['username'] ?? '');
     if (!$un) $un = $n;
     if (!preg_match('/^[a-z0-9._-]{3,30}$/i', $un)) bad('Nama pengguna 3 sampai 30 karakter (huruf, angka, titik, strip).');
-    if (q('SELECT 1 FROM pengguna WHERE `pengguna.username`=?', [$un])->fetch()) bad('Nama pengguna sudah dipakai.');
+    if (q('SELECT 1 FROM pengguna WHERE username=?', [$un])->fetch()) bad('Nama pengguna sudah dipakai.');
     $rawPw = !empty($in['password']) ? $in['password'] : $f[0];
     $db->beginTransaction();
-    q('INSERT INTO karyawan (`karyawan.nip`,`karyawan.nik`,`karyawan.nama_lengkap`,`karyawan.id_jabatan`,`karyawan.gaji_pokok`,`karyawan.tunjangan`,`karyawan.email`,`karyawan.tanggal_masuk`) VALUES (?,?,?,?,?,?,?,?)', [$n, $n, $f[0], $idJab, $f[3], $f[4], $em, $today]);
-    q('INSERT INTO pengguna (`pengguna.nip`,`pengguna.username`,`pengguna.password`) VALUES (?,?,?)', [$n, $un, password_hash($rawPw, PASSWORD_DEFAULT)]);
-    q('INSERT INTO saldo_cuti (`saldo_cuti.nip`,`saldo_cuti.tahun`,`saldo_cuti.jatah_cuti`,`saldo_cuti.sisa_cuti`) VALUES (?,?,12,12)', [$n, date('Y')]);
+    q('INSERT INTO karyawan (nip,nik,nama_lengkap,id_jabatan,gaji_pokok,tunjangan,email,tanggal_masuk) VALUES (?,?,?,?,?,?,?,?)', [$n, $n, $f[0], $idJab, $f[3], $f[4], $em, $today]);
+    q('INSERT INTO pengguna (nip,username,password,peran) VALUES (?,?,?,?)', [$n, $un, password_hash($rawPw, PASSWORD_DEFAULT), 'Karyawan']);
+    q("INSERT INTO $tblSaldo (nip,tahun,jatah_cuti,sisa_cuti) VALUES (?,?,12,12)", [$n, date('Y')]);
     $db->commit();
   } else {
-    q('UPDATE karyawan SET `karyawan.nama_lengkap`=?, `karyawan.id_jabatan`=?, `karyawan.gaji_pokok`=?, `karyawan.tunjangan`=?, `karyawan.email`=? WHERE `karyawan.nip`=?', [$f[0], $idJab, $f[3], $f[4], $em, $in['nip'] ?? '']);
+    q('UPDATE karyawan SET nama_lengkap=?, id_jabatan=?, gaji_pokok=?, tunjangan=?, email=? WHERE nip=?', [$f[0], $idJab, $f[3], $f[4], $em, $in['nip'] ?? '']);
   }
   out(['ok' => true]);
 }
 if ($a === 'emp_off') {
   need('Admin HR');
-  q("UPDATE karyawan SET `karyawan.status_kepegawaian`='nonaktif' WHERE `karyawan.nip`=?", [$in['nip'] ?? '']);
-  q("UPDATE pengguna SET `pengguna.status_akun`='terkunci' WHERE `pengguna.nip`=?", [$in['nip'] ?? '']);
+  q("UPDATE karyawan SET status_aktif='nonaktif' WHERE nip=?", [$in['nip'] ?? '']);
+  q("UPDATE pengguna SET status_akun='terkunci' WHERE nip=?", [$in['nip'] ?? '']);
   out(['ok' => true]);
 }
 if ($a === 'unlock') {
   need('Admin HR');
-  $unNip = q('SELECT `pengguna.nip` FROM pengguna WHERE `pengguna.username`=?', [$in['u'] ?? ''])->fetchColumn();
-  q("UPDATE pengguna SET `pengguna.status_akun`='aktif', `pengguna.percobaan_gagal`=0 WHERE `pengguna.username`=?", [$in['u'] ?? '']);
+  $unNip = q('SELECT nip FROM pengguna WHERE username=?', [$in['u'] ?? ''])->fetchColumn();
+  q("UPDATE pengguna SET status_akun='aktif', percobaan_gagal=0 WHERE username=?", [$in['u'] ?? '']);
   if ($unNip) kirim_notif($unNip, 'Akun dibuka kembali', 'Akun Anda telah dibuka oleh Admin HR.', 'profil');
   out(['ok' => true]);
 }
@@ -220,19 +225,19 @@ if ($a === 'hitung') {
   need('Admin HR');
   $per = $in['per'] ?? '';
   if (!preg_match('/^\d{4}-\d{2}$/', $per)) bad('Periode tidak valid.');
-  if (q("SELECT 1 FROM penggajian WHERE `penggajian.periode`=? AND `penggajian.status`='Closed'", [$per])->fetch()) bad('Periode ini sudah ditutup.');
+  if (q("SELECT 1 FROM penggajian WHERE periode=? AND status='closed'", [$per])->fetch()) bad('Periode ini sudah ditutup.');
   $db->beginTransaction();
-  q('DELETE FROM penggajian WHERE `penggajian.periode`=?', [$per]);
-  foreach (q("SELECT `karyawan.nip` nip, `karyawan.gaji_pokok` gaji_pokok, `karyawan.tunjangan` tunjangan FROM karyawan WHERE `karyawan.status_kepegawaian`<>'nonaktif'")->fetchAll() as $e) {
-    $late = (int)q("SELECT COUNT(*) FROM presensi WHERE `presensi.nip`=? AND `presensi.status_kehadiran`='terlambat' AND DATE_FORMAT(`presensi.tanggal`,'%Y-%m')=?", [$e['nip'], $per])->fetchColumn();
+  q('DELETE FROM penggajian WHERE periode=?', [$per]);
+  foreach (q("SELECT nip, gaji_pokok, tunjangan FROM karyawan WHERE status_aktif='aktif'")->fetchAll() as $e) {
+    $late = (int)q("SELECT COUNT(*) FROM presensi WHERE nip=? AND status_kehadiran='terlambat' AND DATE_FORMAT(tanggal,'%Y-%m')=?", [$e['nip'], $per])->fetchColumn();
     $pot = $late * 25000;
-    q('INSERT INTO penggajian (`penggajian.nip`,`penggajian.periode`,`penggajian.gaji_pokok`,`penggajian.tunjangan`,`penggajian.potongan`,`penggajian.total_gaji`) VALUES (?,?,?,?,?,?)', [$e['nip'], $per, $e['gaji_pokok'], $e['tunjangan'], $pot, $e['gaji_pokok'] + $e['tunjangan'] - $pot]);
+    q('INSERT INTO penggajian (nip,periode,gaji_pokok,tunjangan,potongan,total_gaji) VALUES (?,?,?,?,?,?)', [$e['nip'], $per, $e['gaji_pokok'], $e['tunjangan'], $pot, $e['gaji_pokok'] + $e['tunjangan'] - $pot]);
   }
   $db->commit(); out(['ok' => true]);
 }
 if ($a === 'adj') {
   need('Admin HR');
-  q("UPDATE penggajian SET `penggajian.adjustment`=?, `penggajian.total_gaji`=`penggajian.gaji_pokok`+`penggajian.tunjangan`-`penggajian.potongan`+? WHERE `penggajian.nip`=? AND `penggajian.periode`=? AND `penggajian.status`<>'Closed'", [$in['adj'] ?? 0, $in['adj'] ?? 0, $in['nip'] ?? '', $in['per'] ?? '']);
+  q("UPDATE penggajian SET adjustment=?, total_gaji=gaji_pokok+tunjangan-potongan+? WHERE nip=? AND periode=? AND status<>'closed'", [$in['adj'] ?? 0, $in['adj'] ?? 0, $in['nip'] ?? '', $in['per'] ?? '']);
   out(['ok' => true]);
 }
 if ($a === 'closing') {
@@ -240,45 +245,45 @@ if ($a === 'closing') {
   $per = trim($in['per'] ?? '');
   if (!preg_match('/^\d{4}-\d{2}$/', $per)) bad('Periode tidak valid.');
   $db->beginTransaction();
-  q("UPDATE penggajian SET `penggajian.status`='Closed' WHERE `penggajian.periode`=?", [$per]);
-  foreach (q('SELECT `penggajian.id_penggajian` id_penggajian, `penggajian.nip` nip FROM penggajian WHERE `penggajian.periode`=? AND `penggajian.id_penggajian` NOT IN (SELECT `slip_gaji.id_penggajian` FROM slip_gaji)', [$per])->fetchAll() as $r) {
-    q('INSERT INTO slip_gaji (`slip_gaji.id_penggajian`,`slip_gaji.tanggal_dibuat`,`slip_gaji.file_pdf`) VALUES (?,?,?)', [$r['id_penggajian'], $today, "slip/{$r['nip']}_$per.pdf"]);
+  q("UPDATE penggajian SET status='closed' WHERE periode=?", [$per]);
+  foreach (q('SELECT id_penggajian, nip FROM penggajian WHERE periode=? AND id_penggajian NOT IN (SELECT id_penggajian FROM slip_gaji)', [$per])->fetchAll() as $r) {
+    q('INSERT INTO slip_gaji (id_penggajian,tanggal_dibuat,file_pdf) VALUES (?,?,?)', [$r['id_penggajian'], $today, "slip/{$r['nip']}_$per.pdf"]);
   }
   $db->commit();
-  foreach (q('SELECT DISTINCT `penggajian.nip` nip FROM penggajian WHERE `penggajian.periode`=?', [$per])->fetchAll() as $r) {
+  foreach (q('SELECT DISTINCT nip FROM penggajian WHERE periode=?', [$per])->fetchAll() as $r) {
     kirim_notif($r['nip'], 'Slip gaji tersedia', "Slip gaji periode $per telah diterbitkan.", 'slip');
   }
   out(['ok' => true]);
 }
-if ($a === 'foto') { q('UPDATE karyawan SET `karyawan.foto`=? WHERE `karyawan.nip`=?', [simpan_gambar($in['data'] ?? '', 'foto_' . $nip), $nip]); out(['ok' => true]); }
-if ($a === 'foto_hapus') { q('UPDATE karyawan SET `karyawan.foto`=NULL WHERE `karyawan.nip`=?', [$nip]); out(['ok' => true]); }
+if ($a === 'foto') { q('UPDATE karyawan SET foto=? WHERE nip=?', [simpan_gambar($in['data'] ?? '', 'foto_' . $nip), $nip]); out(['ok' => true]); }
+if ($a === 'foto_hapus') { q('UPDATE karyawan SET foto=NULL WHERE nip=?', [$nip]); out(['ok' => true]); }
 if ($a === 'kontak') {
   if (!filter_var($in['email'] ?? '', FILTER_VALIDATE_EMAIL)) bad('Format email tidak valid.');
-  if (q('SELECT 1 FROM karyawan WHERE LOWER(`karyawan.email`)=? AND `karyawan.nip`<>?', [strtolower($in['email']), $nip])->fetch()) bad('Email sudah dipakai karyawan lain.');
+  if (q('SELECT 1 FROM karyawan WHERE LOWER(email)=? AND nip<>?', [strtolower($in['email']), $nip])->fetch()) bad('Email sudah dipakai karyawan lain.');
   if (!preg_match('/^\+?\d{8,15}$/', $in['telp'] ?? '')) bad('Nomor telepon harus 8 sampai 15 digit.');
-  q('UPDATE karyawan SET `karyawan.email`=?, `karyawan.no_telepon`=? WHERE `karyawan.nip`=?', [strtolower($in['email']), $in['telp'], $nip]);
+  q('UPDATE karyawan SET email=?, no_telepon=? WHERE nip=?', [strtolower($in['email']), $in['telp'], $nip]);
   kirim_notif($nip, 'Kontak diperbarui', 'Email dan nomor telepon profil Anda berhasil diperbarui.', 'profil', 'profil');
   out(['ok' => true]);
 }
 if ($a === 'password') {
-  $u = q('SELECT `pengguna.password` password FROM pengguna WHERE `pengguna.id_pengguna`=?', [$U['id']])->fetch();
+  $u = q('SELECT password FROM pengguna WHERE id_pengguna=?', [$U['id']])->fetch();
   if (!password_verify($in['old'] ?? '', $u['password'])) bad('Password saat ini salah.');
   if (strlen($in['new'] ?? '') < 6) bad('Password baru minimal 6 karakter.');
-  q('UPDATE pengguna SET `pengguna.password`=? WHERE `pengguna.id_pengguna`=?', [password_hash($in['new'], PASSWORD_DEFAULT), $U['id']]);
+  q('UPDATE pengguna SET password=? WHERE id_pengguna=?', [password_hash($in['new'], PASSWORD_DEFAULT), $U['id']]);
   kirim_notif($nip, 'Password diperbarui', 'Password akun Anda berhasil diubah.', 'profil', 'priv');
   out(['ok' => true]);
 }
 if ($a === 'notif') {
-  $rows = q('SELECT `notifikasi.id_notifikasi` id, `notifikasi.judul` judul, `notifikasi.pesan` pesan, `notifikasi.target_page` page, `notifikasi.target_tab` tab, `notifikasi.dibaca` dibaca, DATE_FORMAT(`notifikasi.dibuat_pada`, "%d %b %H:%i") waktu FROM notifikasi WHERE `notifikasi.nip`=? ORDER BY `notifikasi.id_notifikasi` DESC LIMIT 50', [$nip])->fetchAll();
+  $rows = q('SELECT id_notifikasi id, judul, pesan, target_page page, target_tab tab, dibaca, DATE_FORMAT(dibuat_pada, "%d %b %H:%i") waktu FROM notifikasi WHERE nip=? ORDER BY id_notifikasi DESC LIMIT 50', [$nip])->fetchAll();
   foreach ($rows as &$r) { $r['id'] = (int)$r['id']; $r['dibaca'] = (int)$r['dibaca']; } unset($r);
-  $unread = (int)q('SELECT COUNT(*) FROM notifikasi WHERE `notifikasi.nip`=? AND `notifikasi.dibaca`=0', [$nip])->fetchColumn();
+  $unread = (int)q('SELECT COUNT(*) FROM notifikasi WHERE nip=? AND dibaca=0', [$nip])->fetchColumn();
   out(['ok' => true, 'items' => $rows, 'unread' => $unread]);
 }
 if ($a === 'notif_read') {
   if (!empty($in['all'])) {
-    q('UPDATE notifikasi SET `notifikasi.dibaca`=1 WHERE `notifikasi.nip`=? AND `notifikasi.dibaca`=0', [$nip]);
+    q('UPDATE notifikasi SET dibaca=1 WHERE nip=? AND dibaca=0', [$nip]);
   } else {
-    q('UPDATE notifikasi SET `notifikasi.dibaca`=1 WHERE `notifikasi.id_notifikasi`=? AND `notifikasi.nip`=?', [(int)($in['id'] ?? 0), $nip]);
+    q('UPDATE notifikasi SET dibaca=1 WHERE id_notifikasi=? AND nip=?', [(int)($in['id'] ?? 0), $nip]);
   }
   out(['ok' => true]);
 }
@@ -298,7 +303,7 @@ if ($a === 'notif_stream') {
   $tick = 0;
   while (time() < $end) {
     if (connection_aborted()) break;
-    $rows = q('SELECT `notifikasi.id_notifikasi` id, `notifikasi.judul` judul, `notifikasi.pesan` pesan, `notifikasi.target_page` page, `notifikasi.target_tab` tab, `notifikasi.dibaca` dibaca, DATE_FORMAT(`notifikasi.dibuat_pada`, "%d %b %H:%i") waktu FROM notifikasi WHERE `notifikasi.nip`=? AND `notifikasi.id_notifikasi`>? ORDER BY `notifikasi.id_notifikasi` ASC', [$nip, $last])->fetchAll();
+    $rows = q('SELECT id_notifikasi id, judul, pesan, target_page page, target_tab tab, dibaca, DATE_FORMAT(dibuat_pada, "%d %b %H:%i") waktu FROM notifikasi WHERE nip=? AND id_notifikasi>? ORDER BY id_notifikasi ASC', [$nip, $last])->fetchAll();
     if ($rows) {
       foreach ($rows as &$r) {
         $r['id'] = (int)$r['id'];
