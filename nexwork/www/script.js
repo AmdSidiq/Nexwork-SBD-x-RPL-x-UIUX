@@ -553,7 +553,8 @@ const PAGES = {
   gaji() {
     const per = S.per || today().slice(0, 7),
       P = D.pay.filter((p) => p.per === per),
-      cl = P.length && P.every((p) => p.st === "Closed");
+      isCl = (p) => String(p.st || "").toLowerCase() === "closed",
+      cl = P.length && P.every(isCl);
     return `<div class="hd"><h1>Penggajian</h1><p>Hitung, sesuaikan, lalu tutup periode untuk menerbitkan slip gaji.</p></div><div class="card"><div class="row" style="align-items:flex-end"><div><label for="gp" style="margin-top:0">Periode</label><input type="month" id="gp" value="${per}" onchange="S.per=this.value;render()"></div><button class="btn" onclick="hitung()" ${cl ? "disabled" : ""}>Hitung gaji</button><button class="btn ghost" onclick="closing('${per}')" ${!P.length || cl ? "disabled" : ""}>Finalisasi dan closing</button></div></div>
  <div class="card"><h3>Rincian gaji ${per}</h3>${tbl(
    [
@@ -562,23 +563,25 @@ const PAGES = {
      "Tunjangan",
      "Potongan",
      "Adjustment",
+     "Alasan adjustment",
      "Total",
      "Status",
      "",
    ],
    P.map(
      (p) =>
-       `<tr><td>${nm(p.nip)}</td><td>${rp(p.pokok)}</td><td>${rp(p.tunj)}</td><td>${rp(p.pot)}</td><td>${rp(p.adj)}</td><td><b>${rp(p.pokok + p.tunj - p.pot + p.adj)}</b></td><td>${bd(p.st)}</td><td>${p.st !== "Closed" ? `<button class="btn ghost sm" onclick="adj('${p.nip}','${p.per}')">Adjustment</button>` : ""}</td></tr>`,
+       `<tr><td>${nm(p.nip)}</td><td>${rp(p.pokok)}</td><td>${rp(p.tunj)}</td><td>${rp(p.pot)}</td><td>${rp(p.adj)}</td><td>${escH(p.ketAdj || "-")}</td><td><b>${rp(p.pokok + p.tunj - p.pot + p.adj)}</b></td><td>${bd(p.st)}</td><td>${!isCl(p) ? `<button class="btn ghost sm" onclick="adj('${p.nip}','${p.per}')">Adjustment</button>` : ""}</td></tr>`,
    ),
    "Pilih periode lalu klik Hitung gaji.",
  )}</div>`;
   },
 
   slip() {
-    const isHR = S.user.role === "Admin HR";
+    const isHR = S.user.role === "Admin HR",
+      isCl = (p) => String(p.st || "").toLowerCase() === "closed";
     const L = isHR
-      ? D.pay.filter((p) => p.st === "Closed")
-      : D.pay.filter((p) => p.nip === S.user.nip && p.st === "Closed");
+      ? D.pay.filter(isCl)
+      : D.pay.filter((p) => p.nip === S.user.nip && isCl(p));
     const cols = isHR
       ? [
           "Periode",
@@ -1506,16 +1509,24 @@ function hitung() {
 }
 
 function adj(n, per) {
+  const cur = D.pay.find((p) => p.nip === n && p.per === per) || {};
   modal(
     "Tambah adjustment",
-    `<p class="mu">${nm(n)} · ${per}</p><label for="aj">Nominal (negatif untuk pengurangan)</label><input type="number" id="aj" value="0">`,
+    `<p class="mu">${nm(n)} · ${per}</p><label for="aj">Nominal (negatif untuk pengurangan)</label><input type="number" id="aj" value="${cur.adj || 0}"><label for="ak">Alasan adjustment</label><input id="ak" maxlength="100" placeholder="Contoh: Bonus lembur / potongan kasbon" value="${escH(cur.ketAdj || "")}">`,
     () => {
+      const nom = +val("aj") || 0,
+        ket = val("ak");
+      if (nom !== 0 && !ket) {
+        toast("Alasan adjustment wajib diisi.");
+        return false;
+      }
       act(
         "adj",
         {
           nip: n,
           per,
-          adj: +val("aj") || 0,
+          adj: nom,
+          ket,
         },
         "Adjustment disimpan",
       );

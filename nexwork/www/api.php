@@ -81,7 +81,7 @@ if ($a === 'data') {
   foreach ($leave as &$l) $l['id'] = (int)$l['id']; unset($l);
   $kor = [];
   $pw = $role === 'Admin HR' ? ['1=1', []] : ["nip=? AND status='closed'", [$nip]];
-  $pay = q("SELECT nip, periode per, gaji_pokok pokok, tunjangan tunj, potongan pot, adjustment adj, status st FROM penggajian WHERE {$pw[0]} ORDER BY periode DESC", $pw[1])->fetchAll();
+  $pay = q("SELECT nip, periode per, gaji_pokok pokok, tunjangan tunj, potongan pot, adjustment adj, keterangan_adjustment ketAdj, status st FROM penggajian WHERE {$pw[0]} ORDER BY periode DESC", $pw[1])->fetchAll();
   foreach ($pay as &$p) foreach (['pokok', 'tunj', 'pot', 'adj'] as $k) $p[$k] = (float)$p[$k]; unset($p);
   $saldo = [];
   $sq = $role === 'Admin HR' ? q("SELECT nip, sisa_cuti FROM $tblSaldo WHERE tahun=?", [date('Y')]) : q("SELECT nip, sisa_cuti FROM $tblSaldo WHERE tahun=? AND nip=?", [date('Y'), $nip]);
@@ -237,7 +237,11 @@ if ($a === 'hitung') {
 }
 if ($a === 'adj') {
   need('Admin HR');
-  q("UPDATE penggajian SET adjustment=?, total_gaji=gaji_pokok+tunjangan-potongan+? WHERE nip=? AND periode=? AND status<>'closed'", [$in['adj'] ?? 0, $in['adj'] ?? 0, $in['nip'] ?? '', $in['per'] ?? '']);
+  $nom = (float)($in['adj'] ?? 0);
+  $ket = trim((string)($in['ket'] ?? ''));
+  if ($nom != 0 && $ket === '') bad('Alasan adjustment wajib diisi.');
+  $ketVal = $ket !== '' ? mb_substr($ket, 0, 100) : null;
+  q("UPDATE penggajian SET adjustment=?, keterangan_adjustment=?, total_gaji=gaji_pokok+tunjangan-potongan+? WHERE nip=? AND periode=? AND status<>'closed'", [$nom, $ketVal, $nom, $in['nip'] ?? '', $in['per'] ?? '']);
   out(['ok' => true]);
 }
 if ($a === 'closing') {

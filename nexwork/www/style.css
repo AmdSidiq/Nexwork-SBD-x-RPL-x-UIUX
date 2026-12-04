@@ -445,6 +445,7 @@ tr:hover td {
 .disetujui,
 .aktif,
 .Closed,
+.closed,
 .final {
   background: var(--gb);
   color: var(--gr)
